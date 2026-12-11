@@ -1,0 +1,1 @@
+{ "name": "vitrina", "version": "0.1.0", "description": "Muestra en el chat las imágenes que Claude prepara con el binario vitrina (Rust)" }
