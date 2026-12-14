@@ -36,6 +36,7 @@ impl Dispositivo {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Captura<'a> {
     pub url: &'a str,
     pub dispositivo: Dispositivo,
@@ -312,8 +313,8 @@ pub fn capturar(captura: &Captura<'_>, destino: &Path) -> Result<Resultado, Erro
 /// Espera (hasta 10 s) a que el documento termine y no queden indicadores de
 /// carga a la vista: los de Odoo y los habituales de otras apps.
 fn esperar_quieta(tab: &headless_chrome::Tab) {
-    const QUIETA: &str = "document.readyState === 'complete' && !document.querySelector(\
-        '.o_loading_indicator, .o_blockUI, [aria-busy=\"true\"]')";
+    const QUIETA: &str = "document.readyState === 'complete' && ![...document.querySelectorAll(\
+        '.o_loading_indicator, .o_blockUI, [aria-busy=\"true\"]')].some(e => !e.__vitrinaVisto && e.checkVisibility() && e.offsetWidth * e.offsetHeight > 0)";
     let inicio = Instant::now();
     while inicio.elapsed() < Duration::from_secs(10) {
         let lista = tab
@@ -327,6 +328,13 @@ fn esperar_quieta(tab: &headless_chrome::Tab) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    // Un indicador que sigue ahí tras todo el plazo es parte de la página: no se
+    // vuelve a esperar en los pasos siguientes.
+    let _ = tab.evaluate(
+        "document.querySelectorAll('.o_loading_indicator, .o_blockUI, [aria-busy=\"true\"]')\
+         .forEach(e => { e.__vitrinaVisto = true; })",
+        false,
+    );
 }
 
 #[cfg(test)]

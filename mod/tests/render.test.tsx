@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const IMAGEN = {
   id: 'a1b2c3d4e5',
@@ -62,5 +62,78 @@ test('los diagramas se dibujan igual', async ($, on) => {
   const ui = await $.ui.mount(fila(JSON.stringify({ ...IMAGEN, version_anterior: null }), 'mcp__vitrina__mostrar_diagrama'))
 
   expect(await ui.find({ type: 'Image' })).toBeTruthy()
+  await ui.unmount()
+})
+
+const VIDEO = {
+  ...IMAGEN,
+  titulo: 'Grabación',
+  origen: '/tmp/demo.mp4',
+  version_anterior: null,
+  video: { carpeta: '/tmp/vitrina/videos/a1b2c3d4e5', cuadros: 20, fps: 10, desde: 0, duracion: 30, total: 2 },
+}
+
+test('un video se dibuja con su portada y sus botones', async ($, on) => {
+  on('state.get', () => ({ value: { value: { width: 10, height: 20 }, version: 1 } }))
+  const ui = await $.ui.mount(fila(JSON.stringify(VIDEO), 'mcp__vitrina__mostrar_video'))
+
+  expect((await ui.find({ type: 'Text', text: /^Video/ }))?.text).toBe('Video #a1b2c3d4e5 · 2 s')
+  expect(await ui.find({ type: 'Image' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'alternar' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'abrir' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('reproducir pasa los cuadros y el botón lo detiene', async ($, on) => {
+  const reloj = mock.clock(on)
+  const cuadros: string[] = []
+  const comandos: string[][] = []
+  on('state.get', () => ({ value: { value: { width: 10, height: 20 }, version: 1 } }))
+  on('env.get', () => ({ value: '/home/p' }))
+  on('process.run', ($, e) => {
+    comandos.push([...e.argv])
+
+    return { value: { exitCode: 0, stdout: JSON.stringify(VIDEO), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.blit', ($, e) => {
+    if ('source' in e && 'file' in e.source) cuadros.push(e.source.file)
+
+    return { value: {} }
+  })
+  const ui = await $.ui.mount(fila(JSON.stringify(VIDEO), 'mcp__vitrina__mostrar_video'))
+  await ui.press({ key: 'alternar' })
+  for (let i = 0; i < 25; i++) await reloj.advance(100)
+
+  expect(comandos[0]).toEqual(['/home/p/.cargo/bin/vitrina', 'video', '/tmp/demo.mp4', '--desde=0', '--duracion=30'])
+  expect(cuadros[0]).toBe('/tmp/vitrina/videos/a1b2c3d4e5/0001.png')
+  // 2,5 s de un video de 2 s: pasó por el último cuadro y volvió a empezar.
+  expect(cuadros).toContain('/tmp/vitrina/videos/a1b2c3d4e5/0020.png')
+  expect(cuadros.filter(c => c.endsWith('/0002.png')).length).toBe(2)
+  expect((await ui.find({ type: 'Button', key: 'alternar' }))?.text).toContain('Detener')
+
+  await ui.press({ key: 'alternar' })
+  expect((await ui.find({ type: 'Button', key: 'alternar' }))?.text).toContain('Reproducir')
+  await ui.unmount()
+})
+
+test('el video se detiene solo', async ($, on) => {
+  const reloj = mock.clock(on)
+  let blits = 0
+  on('state.get', () => ({ value: { value: { width: 10, height: 20 }, version: 1 } }))
+  on('env.get', () => ({ value: '/home/p' }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(VIDEO), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.blit', () => {
+    blits++
+
+    return { value: {} }
+  })
+  const ui = await $.ui.mount(fila(JSON.stringify(VIDEO), 'mcp__vitrina__mostrar_video'))
+  await ui.press({ key: 'alternar' })
+  for (let i = 0; i < 620; i++) await reloj.advance(100)
+
+  expect((await ui.find({ type: 'Button', key: 'alternar' }))?.text).toContain('Reproducir')
+  const alParar = blits
+  await reloj.advance(5000)
+  expect(blits).toBe(alParar)
   await ui.unmount()
 })

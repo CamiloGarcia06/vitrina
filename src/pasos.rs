@@ -33,6 +33,43 @@ pub enum Paso {
     Pausa(u64),
     /// Esconde lo que estorba en la captura (un aviso, un banner).
     Ocultar(String),
+    /// Dibuja un recuadro alrededor de un elemento, para señalarlo.
+    Resaltar(Resalte),
+}
+
+/// `{"resaltar": "css"}` o `{"resaltar": {"en": "css", "color": "verde"}}`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Resalte {
+    Simple(String),
+    ConColor { en: String, color: Color },
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Color {
+    Azul,
+    Verde,
+    Rojo,
+}
+
+impl Resalte {
+    fn partes(&self) -> (&str, Color) {
+        match self {
+            Resalte::Simple(en) => (en, Color::Azul),
+            Resalte::ConColor { en, color } => (en, *color),
+        }
+    }
+}
+
+impl Color {
+    fn css(self) -> &'static str {
+        match self {
+            Color::Azul => "#3b82f6",
+            Color::Verde => "#22c55e",
+            Color::Rojo => "#ef4444",
+        }
+    }
 }
 
 impl Paso {
@@ -47,6 +84,7 @@ impl Paso {
             Paso::Esperar(s) => format!("esperar «{s}»"),
             Paso::Pausa(ms) => format!("pausa de {ms} ms"),
             Paso::Ocultar(s) => format!("ocultar «{s}»"),
+            Paso::Resaltar(r) => format!("resaltar «{}»", r.partes().0),
         }
     }
 }
@@ -116,8 +154,39 @@ fn uno(tab: &Tab, paso: &Paso) -> Result<(), String> {
             );
             tab.evaluate(&js, false).map_err(|e| e.to_string())?;
         }
+        Paso::Resaltar(resalte) => {
+            let (en, color) = resalte.partes();
+            esperar(tab, en)?;
+            resaltar(tab, en, color)?;
+        }
     }
     Ok(())
+}
+
+/// Un recuadro fijo encima de la página: no cambia el diseño ni el elemento.
+fn resaltar(tab: &Tab, selector: &str, color: Color) -> Result<(), String> {
+    let js = format!(
+        "(() => {{ const el = [...document.querySelectorAll({sel})].find(e => e.getClientRects().length);
+           if (!el) return false;
+           const alto = innerHeight, de = el.getBoundingClientRect();
+           if (de.top < 0 || de.bottom > alto) el.scrollIntoView({{ block: 'center' }});
+           const r = el.getBoundingClientRect(), m = 5, marca = document.createElement('div');
+           marca.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;
+             left:${{r.left - m}}px;top:${{r.top - m}}px;width:${{r.width + 2 * m}}px;height:${{r.height + 2 * m}}px;
+             border:4px solid {color};border-radius:6px`;
+           document.body.append(marca); return true; }})()",
+        sel = serde_json::to_string(selector).unwrap_or_default(),
+        color = color.css(),
+    );
+    let visible = tab
+        .evaluate(&js, false)
+        .map_err(|e| e.to_string())?
+        .value
+        .and_then(|v| v.as_bool());
+    if visible == Some(true) {
+        return Ok(());
+    }
+    Err("el elemento está en la página, pero no se ve".into())
 }
 
 /// Un clic de verdad (ratón por CDP) si el elemento está a la vista y nada lo
@@ -209,10 +278,18 @@ mod tests {
                 {"escribir": {"en": "input", "texto": "hola"}},
                 {"elegir": {"en": "select", "valor": "es_AR"}},
                 {"tecla": "Enter"}, {"esperar": ".o_dialog"}, {"pausa": 300},
-                {"ocultar": ".database_expiration_panel"}]"#,
+                {"ocultar": ".database_expiration_panel"},
+                {"resaltar": ".a"}, {"resaltar": {"en": ".b", "color": "rojo"}}]"#,
         )
         .unwrap();
-        assert_eq!(pasos.len(), 9);
+        assert_eq!(pasos.len(), 11);
+        assert_eq!(
+            pasos[10],
+            Paso::Resaltar(Resalte::ConColor {
+                en: ".b".into(),
+                color: Color::Rojo
+            })
+        );
         assert_eq!(pasos[2], Paso::ClicTexto("Guardar".into()));
         assert_eq!(
             pasos[3],
