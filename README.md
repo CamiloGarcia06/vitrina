@@ -1,32 +1,221 @@
 # vitrina
 
-Claude te muestra imágenes dentro del chat de Claude Code: capturas de validación, diseños, gráficos. Idea tomada de [claude-show-your-work](https://github.com/iamumeransari/claude-show-your-work), hecha con tecnología propia.
+**Imágenes y capturas de pantalla dentro del chat de Claude Code.**
 
-```
-Claude ──mostrar_imagen──▶ mod (TSX) ──▶ vitrina preparar (Rust) ──▶ PNG + historial
-                              │
-                              └── Image ──▶ kitty (protocolo gráfico) ──▶ la ves en el chat
-```
+Cuando Claude cambia una interfaz, lo normal es que te pida abrir el navegador para revisarla. Con vitrina, Claude captura la página y te la muestra en la misma conversación, con el antes y el después.
 
-- **`src/` — binario `vitrina` (Rust).** Todo el trabajo con archivos: lee PNG/JPG/WebP/GIF/BMP, reduce a 2400 px de ancho como máximo, guarda el PNG y una línea en `~/.local/state/vitrina/historial.jsonl`, y enlaza la versión anterior (la última de la misma ruta, o la que se pida por id). Salida en JSON.
-- **`vitrina capturar <url>`** captura una página con Chromium sin ventana: perfil propio y temporal, sin extensiones, nada en pantalla, el navegador de la persona intacto. Escritorio (1280×800) o móvil (390×844 a 2×). La captura vive en una ruta fija por URL y dispositivo, así que capturar otra vez la misma página da antes y después solo. `VITRINA_CHROMIUM` cambia el ejecutable.
-- **`vitrina login <url>`** inicia sesión en un Odoo local por JSON-RPC (`/web/session/authenticate`), sin navegador, y guarda la cookie en `sesiones.json` (permisos 600). Las capturas de ese host entran ya dentro, esperan a `.o_action_manager` y, si la cookie caducó, la renuevan solas y repiten. **Solo usuarios de desarrollo** (admin/admin por defecto): el usuario y la clave quedan guardados para renovar.
-- La captura controla Chromium por CDP: espera a que la página termine (y a `--elemento <css>` si se pide) y puede sacar la página entera con `--pagina-completa`.
-- **Pasos antes de capturar** (`--pasos '<json>'`): `clic`, `clic_texto`, `escribir`, `elegir`, `tecla`, `esperar`, `pausa`, `ir` y `ocultar`, para llegar a lo que ninguna URL abre (un diálogo de error, un formulario). Si algo tapa el elemento, el clic va al elemento mismo. Nada se guarda salvo que un paso lo haga.
-- Las sesiones se guardan **por host y base de datos**: todos los Odoo locales usan `localhost:8069` de uno en uno, y se usa la de la base que esté arriba (o `admin/admin` si es nueva).
-- **`mod/` — mod de Claude Code (TSX).** Solo dibuja: registra `mostrar_imagen` (una imagen del disco), `capturar_pantalla` (captura y muestra en un paso) e `iniciar_sesion_odoo`, llama al binario y pinta el resultado con `Image`; si hay versión anterior, antes y después lado a lado. Le da a Claude una pista para mostrar su trabajo al validar, solo en kitty o Ghostty. La imagen no llega al modelo: no gasta tokens.
+- **Muestra imágenes del disco:** PNG, JPG, WebP, GIF (sin animación) y BMP.
+- **Captura páginas web:** una URL, `localhost` o un archivo HTML, en tamaño de escritorio o móvil. Usa un Chromium sin ventana y no toca tu navegador.
+- **Compara versiones:** si capturas otra vez la misma página, ves el antes y el después.
+- **Llega a lo que no tiene URL:** hace clics, escribe y espera antes de capturar, por ejemplo para mostrar un diálogo de error.
+- **Entra en Odoo local:** inicia sesión en tu entorno de desarrollo antes de capturar.
 
-## Requisitos
+La imagen la ves tú, no el modelo: Claude solo recibe una línea de texto con el resultado, así que la imagen no gasta tokens.
 
-kitty o Ghostty, Claude Code 2.1.286 o posterior, Rust (`rustup`) y Chromium para las capturas.
+## Instalación
 
-## Instalar y probar
+### 1. Requisitos
+
+| Necesitas | Para qué |
+|---|---|
+| [kitty](https://sw.kovidgoyal.net/kitty/) o [Ghostty](https://ghostty.org/) | Dibujar las imágenes en la terminal |
+| Claude Code 2.1.286 o posterior | Cargar el mod |
+| [Rust](https://rustup.rs/) 1.88 o posterior | Compilar el programa |
+| Chromium o Google Chrome | Capturar páginas (no hace falta para mostrar imágenes del disco) |
+
+Está probado en Linux con kitty.
+
+### 2. Compila el programa
 
 ```sh
-cargo install --path .          # deja ~/.cargo/bin/vitrina, la ruta que usa el mod
-cargo test                      # pruebas del binario
-claude plugin test mod          # pruebas del dibujo
-claude --plugin-dir mod         # una sesión con el mod cargado (en kitty)
+git clone https://github.com/CamiloGarcia06/vitrina.git
+cd vitrina
+cargo install --path .
 ```
 
-Comandos del binario: `vitrina preparar <ruta> [--titulo T] [--anterior ID]`, `vitrina capturar <url|host|archivo.html> [--dispositivo escritorio|movil] [--elemento CSS] [--pagina-completa] [--esperar MS]`, `vitrina login <url> [--db D] [--usuario U] [--clave C]` y `vitrina historial [-n 20]`. `VITRINA_DIR` cambia la carpeta del historial.
+El programa queda en `~/.cargo/bin/vitrina`. El mod lo busca en esa ruta, así que no hace falta tenerla en el `PATH`.
+
+### 3. Carga el mod en Claude Code
+
+**Para probarlo en una sola sesión**, desde la carpeta del repositorio:
+
+```sh
+claude --plugin-dir mod
+```
+
+**Para tenerlo en todas tus sesiones**, agrega esto a `~/.claude/settings.json` con la ruta absoluta de tu copia y abre una sesión nueva:
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_PLUGIN_DIRS": "/ruta/a/vitrina/mod"
+  }
+}
+```
+
+### 4. Comprueba que funciona
+
+Abre Claude Code en kitty o Ghostty y escribe:
+
+> Captura https://example.com y muéstramela
+
+La página debe aparecer en el chat.
+
+## Uso
+
+Pídeselo a Claude con tus palabras:
+
+> Muéstrame `~/Imágenes/logo.png`
+
+> Captura `localhost:3000` en móvil
+
+> Arregla el margen del encabezado y muéstrame el antes y el después
+
+> Abre el formulario, guarda sin llenar nada y muéstrame el error
+
+En kitty y Ghostty, vitrina también le indica a Claude que te muestre el resultado después de un trabajo visual, sin que se lo pidas.
+
+### Herramientas que recibe Claude
+
+| Herramienta | Qué hace |
+|---|---|
+| `mostrar_imagen` | Muestra una imagen del disco |
+| `capturar_pantalla` | Captura una página y la muestra |
+| `iniciar_sesion_odoo` | Guarda la sesión de un Odoo de desarrollo |
+
+### Desde la terminal
+
+El programa también funciona sin Claude. No dibuja nada: guarda la imagen e imprime su ficha en JSON.
+
+```sh
+vitrina preparar foto.webp --titulo "Logo nuevo"
+vitrina capturar localhost:3000 --dispositivo movil
+vitrina capturar https://example.com --pagina-completa
+vitrina historial -n 5
+```
+
+Si la terminal no encuentra `vitrina`, usa `~/.cargo/bin/vitrina`.
+
+<details>
+<summary><strong>Opciones de <code>vitrina capturar</code></strong></summary>
+
+| Opción | Qué hace |
+|---|---|
+| `--dispositivo escritorio\|movil` | 1280×800 (por defecto) o 390×844 a doble resolución |
+| `--pagina-completa` | Captura toda la página, hasta 12.000 px de alto |
+| `--elemento <css>` | Espera hasta 30 s a que aparezca ese elemento |
+| `--esperar <ms>` | Pausa extra antes de capturar (400 por defecto) |
+| `--pasos <json>` | Acciones antes de capturar |
+| `--titulo <texto>` | Título de la imagen |
+| `--anterior <id>` | Compara con una imagen concreta del historial |
+
+</details>
+
+<details>
+<summary><strong>Pasos antes de capturar</strong></summary>
+
+Los pasos son una lista JSON y se ejecutan en orden:
+
+```sh
+vitrina capturar localhost:3000/registro --pasos '[
+  {"escribir": {"en": "input[name=correo]", "texto": "sin-arroba"}},
+  {"clic_texto": "Guardar"},
+  {"esperar": ".error"}
+]'
+```
+
+| Paso | Qué hace |
+|---|---|
+| `{"clic": "css"}` | Clic en un elemento |
+| `{"clic_texto": "Guardar"}` | Clic en el botón, enlace o pestaña con ese texto |
+| `{"escribir": {"en": "css", "texto": "..."}}` | Escribe en un campo |
+| `{"elegir": {"en": "css", "valor": "..."}}` | Elige una opción de un `<select>` |
+| `{"tecla": "Enter"}` | Pulsa una tecla |
+| `{"esperar": "css"}` | Espera a que aparezca un elemento |
+| `{"pausa": 500}` | Espera ese tiempo, en milisegundos |
+| `{"ir": "url"}` | Va a otra página |
+| `{"ocultar": "css"}` | Esconde algo que estorba |
+
+Los clics son reales: si un paso guarda o borra algo en la página, el cambio queda hecho.
+
+</details>
+
+## Cómo funciona
+
+```mermaid
+flowchart LR
+    C[Claude Code] -->|pide mostrar o capturar| M["Mod (TSX)"]
+    M -->|ejecuta| V["vitrina (Rust)"]
+    V <-->|controla| N[Chromium sin ventana]
+    V -->|guarda| H[("PNG e historial")]
+    V -->|ficha en JSON| M
+    M -->|dibuja| T[kitty o Ghostty]
+```
+
+1. Claude llama a una de las herramientas que registra el mod.
+2. El mod ejecuta el programa `vitrina`. Si hay que capturar, este abre un Chromium con un perfil temporal, espera a que la página cargue, ejecuta los pasos y toma la captura.
+3. El programa convierte la imagen a PNG, la reduce si pasa de 2400 px de ancho, la guarda en el historial y busca la versión anterior de la misma página o archivo.
+4. El mod dibuja el resultado en el chat con el protocolo gráfico de kitty. Si hay una versión anterior, muestra las dos: lado a lado si caben, o una debajo de la otra.
+
+El mod solo dibuja; el trabajo con archivos, el navegador y las sesiones está en Rust.
+
+### Dónde guarda las cosas
+
+Todo queda en tu equipo, en `~/.local/state/vitrina/`:
+
+| Ruta | Contenido |
+|---|---|
+| `*.png` | Las imágenes mostradas |
+| `capturas/` | La última captura de cada página y dispositivo |
+| `historial.jsonl` | El registro de imágenes |
+| `sesiones.json` | Las sesiones de Odoo |
+
+Vitrina no borra imágenes antiguas. Puedes borrar la carpeta cuando quieras; perderás el historial y las sesiones guardadas.
+
+| Variable | Qué cambia |
+|---|---|
+| `VITRINA_DIR` | La carpeta donde guarda todo |
+| `VITRINA_CHROMIUM` | El ejecutable de Chromium o Chrome |
+
+## Odoo
+
+Si la página es de un Odoo local sin sesión guardada, vitrina intenta entrar con `admin`/`admin`. Solo lo hace en tu equipo o en una red privada, nunca en un servidor público. Guarda una sesión por servidor y base de datos, y la renueva cuando caduca. Si usas otras credenciales o hay varias bases:
+
+```sh
+vitrina login localhost:8069 --db mi_base --usuario demo --clave demo
+```
+
+> [!WARNING]
+> Úsalo solo con entornos de desarrollo. El usuario y la clave se guardan **sin cifrar** en `sesiones.json`, que solo tu usuario puede leer.
+
+## Si algo falla
+
+| Qué pasa | Qué revisar |
+|---|---|
+| No aparece la imagen | Que la terminal sea kitty o Ghostty |
+| Claude no tiene las herramientas | Que la ruta en `CLAUDE_CODE_PLUGIN_DIRS` sea absoluta y termine en `/mod`; luego abre una sesión nueva |
+| No encuentra el programa | Que exista `~/.cargo/bin/vitrina`; si no, repite `cargo install --path .` |
+| «no encuentro Chromium» | Instálalo o pon su ruta en `VITRINA_CHROMIUM` |
+| «no cargó … (¿el servidor está arriba?)» | Que la página abra en tu navegador |
+
+## Desarrollo
+
+```sh
+cargo test                # pruebas del programa
+claude plugin test mod    # pruebas del dibujo
+```
+
+| Carpeta | Contenido |
+|---|---|
+| `src/` | El programa en Rust: capturas, pasos, sesiones e historial |
+| `mod/` | El mod de Claude Code en TSX |
+
+Después de cambiar algo en `src/`, repite `cargo install --path .` para que el mod use la versión nueva.
+
+## Créditos
+
+La idea viene de [claude-show-your-work](https://github.com/iamumeransari/claude-show-your-work).
+
+## Licencia
+
+[MIT](LICENSE)
