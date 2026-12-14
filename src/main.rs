@@ -183,8 +183,10 @@ fn capturar_y_preparar(historial: &Historial, o: OpcionesCaptura) -> Result<Stri
     let mut sesion = almacen.para(&url);
     // Un Odoo sin sesión guardada: se entra antes de abrir Chromium, así la
     // primera captura no pasa por el login. Si falla, el intento normal decide.
+    // Solo en local: a un servidor público no se le prueban credenciales.
     if sesion.is_none()
         && url.starts_with("http")
+        && sesion::es_local(&url)
         && sesion::es_odoo(&url)
         && let Ok(nueva) = sesion::login_odoo(&url, None, USUARIO_DEV, CLAVE_DEV)
     {
@@ -215,6 +217,13 @@ fn capturar_y_preparar(historial: &Historial, o: OpcionesCaptura) -> Result<Stri
         // se repite una sola vez.
         let nueva = match &sesion {
             Some(vieja) => sesion::renovar(vieja),
+            None if !sesion::es_local(&url) => {
+                return Err(
+                    "la página pide iniciar sesión y no es un servidor local: no pruebo \
+                     credenciales por mi cuenta (usa `vitrina login` si es de desarrollo)"
+                        .into(),
+                );
+            }
             None => sesion::login_odoo(&url, None, USUARIO_DEV, CLAVE_DEV),
         }
         .map_err(|e| format!("la página pide iniciar sesión y no pude entrar: {e}"))?;

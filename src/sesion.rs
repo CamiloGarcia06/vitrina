@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -58,6 +59,37 @@ pub fn origen_de(url: &str) -> String {
     let (esquema, resto) = url.split_once("://").unwrap_or(("http", url));
     let host = resto.split(['/', '?', '#']).next().unwrap_or(resto);
     format!("{esquema}://{host}")
+}
+
+/// Si la página está en esta máquina o en una red privada. Las credenciales de
+/// desarrollo solo se prueban solas ahí, nunca en un servidor público.
+pub fn es_local(url: &str) -> bool {
+    let origen = origen_de(url);
+    let sin_esquema = origen.split_once("://").map_or(origen.as_str(), |(_, r)| r);
+    let host = sin_esquema.rsplit('@').next().unwrap_or(sin_esquema);
+    // Con puerto o sin él ("localhost:8069", "[::1]", "odoo.lan").
+    let direcciones = host
+        .to_socket_addrs()
+        .or_else(|_| format!("{host}:80").to_socket_addrs());
+    let Ok(direcciones) = direcciones else {
+        return false;
+    };
+    let ips: Vec<IpAddr> = direcciones.map(|d| d.ip()).collect();
+    !ips.is_empty() && ips.into_iter().all(es_privada)
+}
+
+fn es_privada(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            // 100.64.0.0/10 es el rango de Tailscale.
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
 }
 
 pub struct Almacen {
@@ -243,6 +275,30 @@ pub fn renovar(sesion: &Sesion) -> Result<Sesion, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solo_es_local_esta_maquina_o_una_red_privada() {
+        for local in [
+            "http://localhost:8069/odoo",
+            "http://127.0.0.1",
+            "http://[::1]:8069",
+            "http://192.168.1.20:8069",
+            "http://10.0.0.5",
+            "http://172.17.0.2:8069",
+            "http://100.100.1.2",
+        ] {
+            assert!(es_local(local), "{local}");
+        }
+        for publico in [
+            "https://8.8.8.8/web",
+            "http://172.32.0.1",
+            "http://100.128.0.1",
+            "http://localhost@8.8.8.8",
+            "http://[2001:4860:4860::8888]",
+        ] {
+            assert!(!es_local(publico), "{publico}");
+        }
+    }
 
     #[test]
     fn el_origen_ignora_ruta_consulta_y_ancla() {
