@@ -9,6 +9,7 @@ Cuando Claude cambia una interfaz, lo normal es que te pida abrir el navegador p
 - **Captura páginas web:** una URL, `localhost` o un archivo HTML, en tamaño de escritorio o móvil. Usa un Chromium sin ventana y no toca tu navegador.
 - **Dibuja diagramas Mermaid:** flujos, secuencias, estados y los demás tipos, sin conexión a internet.
 - **Compara versiones:** si capturas otra vez la misma página, ves el antes y el después.
+- **Señala el cambio:** un recuadro con una etiqueta corta, y la imagen recortada a esa zona para que se lea en el chat.
 - **Llega a lo que no tiene URL:** hace clics, escribe y espera antes de capturar, por ejemplo para mostrar un diálogo de error.
 - **Graba demostraciones:** a partir de un ticket o una funcionalidad, un video corto con títulos y recuadros.
 - **Entra en Odoo local:** inicia sesión en tu entorno de desarrollo antes de capturar.
@@ -104,6 +105,7 @@ El programa también funciona sin Claude. No dibuja nada: guarda la imagen e imp
 
 ```sh
 vitrina preparar foto.webp --titulo "Logo nuevo"
+vitrina preparar antes.png --marcas '[{"x":300,"y":113,"ancho":108,"alto":33,"color":"rojo","texto":"Sobra"}]'
 vitrina capturar localhost:3000 --dispositivo movil
 vitrina capturar https://example.com --pagina-completa
 vitrina diagrama flujo.mmd
@@ -127,6 +129,7 @@ Si la terminal no encuentra `vitrina`, usa `~/.cargo/bin/vitrina`.
 | `--elemento <css>` | Espera hasta 30 s a que aparezca ese elemento |
 | `--esperar <ms>` | Pausa extra antes de capturar (400 por defecto) |
 | `--pasos <json>` | Acciones antes de capturar |
+| `--completa` | Con algo resaltado, la ventana entera en vez de solo esa zona |
 | `--titulo <texto>` | Título de la imagen |
 | `--anterior <id>` | Compara con una imagen concreta del historial |
 
@@ -157,11 +160,22 @@ vitrina capturar localhost:3000/registro --pasos '[
 | `{"ir": "url"}` | Va a otra página |
 | `{"ocultar": "css"}` | Esconde algo que estorba |
 | `{"resaltar": "css"}` | Dibuja un recuadro azul alrededor de un elemento |
-| `{"resaltar": {"en": "css", "color": "verde"}}` | Lo mismo en `azul`, `verde` o `rojo` |
+| `{"resaltar": {"en": "css", "color": "verde", "texto": "Nuevo"}}` | Lo mismo en `azul`, `verde` o `rojo`, con una etiqueta |
 
 Los clics son reales: si un paso guarda o borra algo en la página, el cambio queda hecho.
 
 </details>
+
+## Señalar el cambio
+
+Claude recuadra lo que cambió y le pone una etiqueta: rojo para un error, verde para el resultado y azul para solo señalar. La imagen se recorta a esa zona, con algo de contexto.
+
+- **En una captura**, con el paso `resaltar`. La posición sale de la página, así que es exacta.
+- **En una imagen del disco**, con `marcas`: Claude la mira y calcula dónde va cada recuadro, que puede quedar corrido unos píxeles.
+
+El mod incluye la skill `evidencia-visual`, que Claude usa cuando pides las capturas de un ticket: elige las que prueban el cambio, señala cada una y te las muestra en orden.
+
+El archivo original no se modifica. Si quieres ver la imagen entera, pídela completa. Una captura con `--pagina-completa` no se recorta.
 
 ## Videos de demostración
 
@@ -310,6 +324,7 @@ claude plugin test mod    # pruebas del dibujo
 |---|---|
 | `src/` | El programa en Rust: capturas, diagramas, videos, pasos, sesiones e historial |
 | `mod/` | El mod de Claude Code en TSX |
+| `assets/fuente/` | Liberation Sans Bold, para las etiquetas |
 | `assets/mermaid/` | [Mermaid](https://mermaid.js.org/) 12.4.1, sin cambios |
 
 Después de cambiar algo en `src/`, repite `cargo install --path .` para que el mod use la versión nueva.
@@ -320,4 +335,4 @@ La idea viene de [claude-show-your-work](https://github.com/iamumeransari/claude
 
 ## Licencia
 
-[MIT](LICENSE). Mermaid se distribuye con su propia [licencia MIT](assets/mermaid/LICENSE).
+[MIT](LICENSE). Mermaid se distribuye con su propia [licencia MIT](assets/mermaid/LICENSE), y la letra de las etiquetas, Liberation Sans, con la [SIL Open Font License](assets/fuente/LICENSE).

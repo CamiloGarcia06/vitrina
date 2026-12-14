@@ -3,6 +3,7 @@
 //! en una ruta fija por URL y dispositivo, así que capturar otra vez la misma
 //! página enlaza sola con la versión anterior (antes/después).
 
+use crate::marcar::Enfoque;
 use crate::pasos::{self, Paso};
 use crate::sesion::Sesion;
 use base64::Engine;
@@ -147,9 +148,10 @@ pub fn ruta_de(carpeta: &Path, url: &str, dispositivo: Dispositivo) -> PathBuf {
 }
 
 /// Cómo terminó la captura.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Resultado {
-    Hecha,
+    /// Con lo que se resaltó, si se resaltó algo dentro de la ventana.
+    Hecha(Option<Enfoque>),
     /// La página mandó al login de Odoo: no hay sesión o caducó.
     PideLogin,
 }
@@ -288,6 +290,7 @@ pub fn capturar(captura: &Captura<'_>, destino: &Path) -> Result<Resultado, Erro
     pasos::ejecutar(&tab, captura.pasos, esperar_quieta).map_err(Error::Fallo)?;
     std::thread::sleep(Duration::from_millis(u64::from(captura.espera_ms)));
 
+    let mut enfoque = None;
     if captura.pagina_completa {
         let metricas = tab
             .call_method(Page::GetLayoutMetrics(None))
@@ -302,12 +305,16 @@ pub fn capturar(captura: &Captura<'_>, destino: &Path) -> Result<Resultado, Erro
         };
         guardar_recorte(&tab, recorte, destino)?;
     } else {
+        enfoque = pasos::zona_resaltada(&tab, ancho * escala).map(|zona| Enfoque {
+            zona,
+            escala: escala as f32,
+        });
         let png = tab
             .capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
             .map_err(fallo)?;
         std::fs::write(destino, png)?;
     }
-    Ok(Resultado::Hecha)
+    Ok(Resultado::Hecha(enfoque))
 }
 
 /// Espera (hasta 10 s) a que el documento termine y no queden indicadores de

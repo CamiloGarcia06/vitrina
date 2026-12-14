@@ -22,6 +22,12 @@ pub struct Entrada {
     /// El id de la versión anterior de este trabajo, si la hay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anterior: Option<String>,
+    /// El id del archivo sin marcas ni recorte, si esta imagen los lleva.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Las medidas antes de recortarla, si se recortó.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completa: Option<(u32, u32)>,
     /// Segundos desde 1970 (UTC).
     pub creado: u64,
 }
@@ -74,14 +80,15 @@ impl Historial {
         Ok(self.entradas()?.into_iter().rev().find(|e| e.id == id))
     }
 
-    /// La última versión mostrada del mismo archivo que no sea `id`: así,
-    /// mostrar otra vez `captura.png` tras cambiarla enlaza con la anterior.
-    pub fn ultima_de(&self, origen: &Path, id: &str) -> std::io::Result<Option<Entrada>> {
+    /// La última versión mostrada del mismo archivo con otro contenido: así,
+    /// mostrar otra vez `captura.png` tras cambiarla enlaza con la anterior, y
+    /// mostrarla igual con otra marca no.
+    pub fn ultima_de(&self, origen: &Path, base: &str) -> std::io::Result<Option<Entrada>> {
         Ok(self
             .entradas()?
             .into_iter()
             .rev()
-            .find(|e| e.origen == origen && e.id != id))
+            .find(|e| e.origen == origen && e.base.as_deref().unwrap_or(&e.id) != base))
     }
 
     pub fn agregar(&self, entrada: &Entrada) -> std::io::Result<()> {

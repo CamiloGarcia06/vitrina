@@ -8,6 +8,7 @@ mod copia;
 mod demo;
 mod diagrama;
 mod historial;
+mod marcar;
 mod pasos;
 mod preparar;
 mod puente;
@@ -18,7 +19,8 @@ use capturar::{Captura, Dispositivo, Resultado};
 use clap::{Args, Parser, Subcommand};
 use diagrama::Tema;
 use historial::Historial;
-use preparar::{ANCHO_MAX, Pedido};
+use marcar::Enfoque;
+use preparar::{ANCHO_MAX, Pedido, Senales};
 use sesion::Almacen;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -51,6 +53,13 @@ enum Orden {
         anterior: Option<String>,
         #[arg(long, default_value_t = ANCHO_MAX)]
         ancho_max: u32,
+        /// Recuadros en píxeles de la imagen, en JSON:
+        /// [{"x":300,"y":113,"ancho":108,"alto":33,"color":"rojo","texto":"Ya no aparece"}].
+        #[arg(long)]
+        marcas: Option<String>,
+        /// Con marcas, la imagen entera en vez de solo la zona señalada.
+        #[arg(long)]
+        completa: bool,
     },
     /// Captura una página con Chromium sin ventana y la prepara como `preparar`.
     Capturar(OpcionesCaptura),
@@ -161,6 +170,9 @@ struct OpcionesCaptura {
     /// Acciones antes de capturar, en JSON: [{"clic_texto":"Guardar"}, {"esperar":".o_dialog"}].
     #[arg(long)]
     pasos: Option<String>,
+    /// Con algo resaltado, la ventana entera en vez de solo esa zona.
+    #[arg(long)]
+    completa: bool,
 }
 
 #[derive(Args)]
@@ -204,18 +216,27 @@ fn main() -> ExitCode {
                 titulo,
                 anterior,
                 ancho_max,
-            } => a_json(
-                preparar::preparar(
-                    &historial,
-                    Pedido {
-                        origen: &ruta,
-                        titulo,
-                        anterior,
-                        ancho_max,
-                    },
+                marcas,
+                completa,
+            } => leer_marcas(marcas.as_deref()).and_then(|marcas| {
+                a_json(
+                    preparar::preparar(
+                        &historial,
+                        Pedido {
+                            origen: &ruta,
+                            titulo,
+                            anterior,
+                            ancho_max,
+                            senales: Senales {
+                                marcas: &marcas,
+                                enfoque: None,
+                                completa,
+                            },
+                        },
+                    )
+                    .map_err(|e| e.to_string()),
                 )
-                .map_err(|e| e.to_string()),
-            ),
+            }),
             Orden::Capturar(opciones) => capturar_y_preparar(&historial, opciones),
             Orden::Diagrama(opciones) => dibujar_y_preparar(&historial, opciones),
             Orden::Video {
@@ -301,6 +322,12 @@ fn a_json<T: serde::Serialize>(valor: Result<T, String>) -> Result<String, Strin
     valor.and_then(|v| serde_json::to_string(&v).map_err(|e| e.to_string()))
 }
 
+fn leer_marcas(json: Option<&str>) -> Result<Vec<marcar::Marca>, String> {
+    json.map(marcar::leer)
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
 fn login(
     historial: &Historial,
     url: &str,
@@ -329,7 +356,7 @@ fn capturar_y_preparar(historial: &Historial, o: OpcionesCaptura) -> Result<Stri
         .map(pasos::leer)
         .transpose()?
         .unwrap_or_default();
-    capturar_con_sesion(
+    let enfoque = capturar_con_sesion(
         historial,
         Captura {
             url: &url,
@@ -358,6 +385,11 @@ fn capturar_y_preparar(historial: &Historial, o: OpcionesCaptura) -> Result<Stri
                 titulo,
                 anterior: o.anterior,
                 ancho_max: ANCHO_MAX,
+                senales: Senales {
+                    marcas: &[],
+                    enfoque,
+                    completa: o.completa,
+                },
             },
         )
         .map_err(|e| e.to_string()),
@@ -369,7 +401,7 @@ fn capturar_con_sesion(
     historial: &Historial,
     pedida: Captura<'_>,
     png: &Path,
-) -> Result<(), String> {
+) -> Result<Option<Enfoque>, String> {
     let url = pedida.url;
     let almacen = Almacen::new(historial.dir());
     let mut sesion = almacen.para(url);
@@ -399,28 +431,29 @@ fn capturar_con_sesion(
         )
         .map_err(|e| e.to_string())
     };
-    if intento(sesion.as_ref())? == Resultado::PideLogin {
-        // Sin sesión: se entra con las credenciales comunes de desarrollo.
-        // Con sesión caducada o de otro proyecto: se renueva. Sin navegador, y
-        // se repite una sola vez.
-        let nueva = match &sesion {
-            Some(vieja) => sesion::renovar(vieja),
-            None if !sesion::es_local(url) => {
-                return Err(
-                    "la página pide iniciar sesión y no es un servidor local: no pruebo \
-                     credenciales por mi cuenta (usa `vitrina login` si es de desarrollo)"
-                        .into(),
-                );
-            }
-            None => sesion::login_odoo(url, None, USUARIO_DEV, CLAVE_DEV),
-        }
-        .map_err(|e| format!("la página pide iniciar sesión y no pude entrar: {e}"))?;
-        almacen.guardar(&nueva).map_err(|e| e.to_string())?;
-        if intento(Some(&nueva))? == Resultado::PideLogin {
-            return Err("la sesión nueva sigue mandando al login".into());
-        }
+    if let Resultado::Hecha(enfoque) = intento(sesion.as_ref())? {
+        return Ok(enfoque);
     }
-    Ok(())
+    // Sin sesión: se entra con las credenciales comunes de desarrollo.
+    // Con sesión caducada o de otro proyecto: se renueva. Sin navegador, y
+    // se repite una sola vez.
+    let nueva = match &sesion {
+        Some(vieja) => sesion::renovar(vieja),
+        None if !sesion::es_local(url) => {
+            return Err(
+                "la página pide iniciar sesión y no es un servidor local: no pruebo \
+                 credenciales por mi cuenta (usa `vitrina login` si es de desarrollo)"
+                    .into(),
+            );
+        }
+        None => sesion::login_odoo(url, None, USUARIO_DEV, CLAVE_DEV),
+    }
+    .map_err(|e| format!("la página pide iniciar sesión y no pude entrar: {e}"))?;
+    almacen.guardar(&nueva).map_err(|e| e.to_string())?;
+    match intento(Some(&nueva))? {
+        Resultado::Hecha(enfoque) => Ok(enfoque),
+        Resultado::PideLogin => Err("la sesión nueva sigue mandando al login".into()),
+    }
 }
 
 /// Lo que `demo` necesita del navegador.
@@ -459,7 +492,7 @@ impl Navegador<'_> {
             sesion: None,
             pasos,
         };
-        capturar_con_sesion(self.0, captura, destino)
+        capturar_con_sesion(self.0, captura, destino).map(|_| ())
     }
 }
 
@@ -507,6 +540,7 @@ fn dibujar_y_preparar(historial: &Historial, o: OpcionesDiagrama) -> Result<Stri
                 titulo: o.titulo.or(Some(nombre)),
                 anterior: o.anterior,
                 ancho_max: ANCHO_MAX,
+                senales: Senales::default(),
             },
         )
         .map_err(|e| e.to_string()),

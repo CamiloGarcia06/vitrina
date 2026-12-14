@@ -2,6 +2,7 @@
 //! lo que el terminal va a usar, guardarla como PNG y anotarla en el historial.
 
 use crate::historial::{Entrada, Historial};
+use crate::marcar::{self, Enfoque, Marca};
 use image::imageops::FilterType;
 use image::{GenericImageView, ImageFormat};
 use serde::Serialize;
@@ -18,6 +19,7 @@ const LARGO_ID: usize = 10;
 pub enum Error {
     NoExiste(PathBuf),
     NoEsImagen(PathBuf, String),
+    Marcas(String),
     AnteriorDesconocida(String),
     Io(std::io::Error),
 }
@@ -33,6 +35,7 @@ impl fmt::Display for Error {
                     p.display()
                 )
             }
+            Error::Marcas(por) => write!(f, "{por}"),
             Error::AnteriorDesconocida(id) => {
                 write!(f, "no hay ninguna imagen #{id} en el historial")
             }
@@ -49,12 +52,23 @@ impl From<std::io::Error> for Error {
     }
 }
 
+#[derive(Default)]
+pub struct Senales<'a> {
+    /// Recuadros que se dibujan sobre la imagen.
+    pub marcas: &'a [Marca],
+    /// Lo que la captura ya trae resaltado.
+    pub enfoque: Option<Enfoque>,
+    /// No recortar alrededor de lo señalado.
+    pub completa: bool,
+}
+
 pub struct Pedido<'a> {
     pub origen: &'a Path,
     pub titulo: Option<String>,
     /// Id explícito de la versión anterior; sin él se busca la última del mismo archivo.
     pub anterior: Option<String>,
     pub ancho_max: u32,
+    pub senales: Senales<'a>,
 }
 
 /// Lo que recibe el mod: la imagen lista y, si la hay, su versión anterior.
@@ -71,17 +85,39 @@ pub fn preparar(historial: &Historial, pedido: Pedido<'_>) -> Result<Preparada, 
         .canonicalize()
         .map_err(|_| Error::NoExiste(pedido.origen.to_path_buf()))?;
     let bytes = std::fs::read(&origen)?;
-    let id = id_de(&bytes);
+    let base = id_de(&bytes);
 
     let version_anterior = match &pedido.anterior {
         Some(id_anterior) => Some(historial.buscar(id_anterior)?.ok_or_else(|| {
             Error::AnteriorDesconocida(id_anterior.trim_start_matches('#').into())
         })?),
-        None => historial.ultima_de(&origen, &id)?,
+        None => historial.ultima_de(&origen, &base)?,
     };
 
-    let imagen = image::load_from_memory(&bytes)
+    let mut imagen = image::load_from_memory(&bytes)
         .map_err(|e| Error::NoEsImagen(origen.clone(), e.to_string()))?;
+    let Senales {
+        marcas,
+        enfoque,
+        completa,
+    } = pedido.senales;
+    let enfoque = marcar::marcar(&mut imagen, marcas)
+        .map_err(Error::Marcas)?
+        .or(enfoque);
+    let medidas = imagen.dimensions();
+    let recorte = enfoque
+        .filter(|_| !completa)
+        .and_then(|e| marcar::recorte(e, medidas));
+    if let Some(r) = recorte {
+        imagen = imagen.crop_imm(r.x, r.y, r.ancho, r.alto);
+    }
+    // Señalada o recortada ya es otra imagen: no puede compartir id ni archivo.
+    let retocada = !marcas.is_empty() || recorte.is_some();
+    let id = if retocada {
+        id_de(format!("{base} {marcas:?} {recorte:?}").as_bytes())
+    } else {
+        base.clone()
+    };
     let imagen = if imagen.width() > pedido.ancho_max {
         imagen.resize(pedido.ancho_max, u32::MAX, FilterType::Lanczos3)
     } else {
@@ -103,6 +139,8 @@ pub fn preparar(historial: &Historial, pedido: Pedido<'_>) -> Result<Preparada, 
         origen,
         titulo: pedido.titulo,
         anterior: version_anterior.as_ref().map(|e| e.id.clone()),
+        base: retocada.then_some(base),
+        completa: recorte.map(|_| medidas),
         creado: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -140,6 +178,7 @@ mod tests {
             titulo: None,
             anterior: None,
             ancho_max: 100,
+            senales: Senales::default(),
         }
     }
 
@@ -215,6 +254,47 @@ mod tests {
         .unwrap();
 
         assert_eq!(b.entrada.anterior, Some(a.entrada.id));
+    }
+
+    #[test]
+    fn marcar_recorta_sin_tocar_el_original_ni_enlazarse_consigo_misma() {
+        let tmp = tempfile::tempdir().unwrap();
+        let historial = Historial::new(tmp.path().join("h"));
+        let ruta = imagen(tmp.path(), "a.png", 1920, 1150, 10);
+        let original = std::fs::read(&ruta).unwrap();
+        let marcas =
+            marcar::leer(r#"[{"x": 300, "y": 113, "ancho": 108, "alto": 33, "texto": "Aquí"}]"#)
+                .unwrap();
+        let pedir = |marcas, completa| {
+            let pedido = Pedido {
+                ancho_max: ANCHO_MAX,
+                senales: Senales {
+                    marcas,
+                    enfoque: None,
+                    completa,
+                },
+                ..pedido(&ruta)
+            };
+            preparar(&historial, pedido).unwrap()
+        };
+
+        let limpia = pedir(&[], false);
+        let marcada = pedir(&marcas, false);
+        let entera = pedir(&marcas, true);
+
+        assert_eq!(limpia.entrada.completa, None);
+        assert_eq!(
+            (marcada.entrada.ancho, marcada.entrada.completa),
+            (1080, Some((1920, 1150)))
+        );
+        assert_eq!(
+            (entera.entrada.ancho, entera.entrada.completa),
+            (1920, None)
+        );
+        assert_ne!(limpia.entrada.id, marcada.entrada.id);
+        assert_ne!(entera.entrada.id, marcada.entrada.id);
+        assert!(marcada.version_anterior.is_none() && entera.version_anterior.is_none());
+        assert_eq!(std::fs::read(&ruta).unwrap(), original);
     }
 
     #[test]

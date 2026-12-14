@@ -23,6 +23,9 @@ type Entrada = {
   origen: string
   titulo?: string
   anterior?: string
+  // Las medidas antes de recortarla alrededor de lo señalado.
+  completa?: [number, number]
+  base?: string
 }
 // Lo que añade `vitrina video` (ver src/video.rs): los cuadros, 0001.png en adelante.
 type Video = { carpeta: string; cuadros: number; fps: number; desde: number; duracion: number; total: number | null }
@@ -32,6 +35,10 @@ type Ficha = Entrada & { version_anterior: Entrada | null; video?: Video }
 const CELDA_POR_DEFECTO = { width: 10, height: 21 }
 const COLUMNAS_MAX = 110
 const FILAS_MAX = 32
+// Una imagen o una captura, más baja: que quepan varias sin desplazarse.
+const FILAS_IMAGEN = 24
+// Desde esta proporción, una imagen es una franja: lado a lado no se leería.
+const FRANJA = 2
 // Un video se repite hasta este tiempo y se detiene solo, al final de una vuelta.
 const REPETIR_MS = 60_000
 // Lo que se espera a que su fila aparezca en pantalla antes de desistir.
@@ -43,12 +50,16 @@ const PISTA =
   'Para una imagen que ya existe en disco usa mostrar_imagen. ' +
   'Para un video o un GIF animado (una grabación de la interfaz, una animación) usa mostrar_video: se reproduce en el chat. ' +
   'Para grabar un video que muestre cómo funciona un ticket o una funcionalidad web, usa la skill video-demo. ' +
+  'Para enseñar capturas de un cambio o la evidencia de un ticket, build o verificación, usa la skill evidencia-visual. ' +
   'Para explicar un flujo, una arquitectura o una secuencia con un diagrama usa mostrar_diagrama (Mermaid): un bloque ```mermaid escrito en la respuesta no se dibuja en la terminal. ' +
   'Odoo local (todos los proyectos usan localhost:8069): capturar_pantalla entra sola con admin/admin, detecta la base del proyecto que esté arriba y renueva la sesión si caduca o cambias de proyecto. ' +
   'Para llegar a algo que aparece tras una acción (un aviso, un diálogo) usa `pasos` en capturar_pantalla (clic_texto, escribir, esperar...). ' +
   'Solo si las credenciales no son admin/admin llama antes a iniciar_sesion_odoo. No escribas scripts de Playwright ni uses el navegador para esto. ' +
   'Después de un trabajo visual, o al validar una interfaz, muéstralo antes de decir que terminaste, en lugar de pedirle a la persona que abra el archivo o localhost. ' +
   'Para un arreglo visual muestra el antes y el después: captura la misma URL (o muestra la misma ruta) antes y después del cambio, y se enlazan solas. ' +
+  'Señala siempre el cambio, con una etiqueta de pocas palabras: en capturar_pantalla con el paso {"resaltar": {"en": css, "color": ..., "texto": ...}}; en mostrar_imagen con `marcas`. ' +
+  'Rojo para el error, verde para el resultado, azul para solo señalar. La imagen se recorta sola a esa zona; `completa` la deja entera. ' +
+  'Si lo que cambió es que algo ya no está, señala la barra o la fila donde estaba («ya no aparece»), no el elemento vecino. ' +
   'Tú no recibes la imagen: la persona sí la ve.'
 
 // El resultado de una herramienta de plugin tiene que ser texto: la ficha viaja
@@ -67,11 +78,11 @@ const nombreDe = (ruta: string) => ruta.split('/').pop() ?? ruta
 
 // Columnas y filas para una imagen de ancho×alto píxeles en `columnas` de sitio,
 // sin ampliarla por encima de su tamaño real.
-function cajaPara(e: Entrada, columnas: number, celda: { width: number; height: number }) {
+function cajaPara(e: Entrada, columnas: number, celda: { width: number; height: number }, filasMax = FILAS_MAX) {
   let cols = Math.max(1, Math.min(columnas, Math.ceil(e.ancho / celda.width)))
   let filas = Math.round((cols * celda.width * e.alto) / (e.ancho * celda.height))
-  if (filas > FILAS_MAX) {
-    filas = FILAS_MAX
+  if (filas > filasMax) {
+    filas = filasMax
     cols = Math.max(1, Math.round((filas * celda.height * e.ancho) / (e.alto * celda.width)))
   }
   return { columns: Math.min(cols, 255), rows: Math.max(1, Math.min(filas, 255)) }
@@ -159,13 +170,16 @@ async function correrVitrina($: EngineInterface, argumentos: string[]) {
   if (corrida.exitCode !== 0) return { deny: corrida.stderr.trim() || `vitrina terminó con código ${corrida.exitCode}` }
 
   const ficha = JSON.parse(corrida.stdout) as Ficha
+  const recorte = ficha.completa ? `, recortada de ${ficha.completa.join('×')}` : ''
+  // Las marcas a ojo pueden quedar corridas: que se pueda revisar.
+  const revisar = ficha.base ? ` Por si quieres revisar cómo quedó: ${ficha.png}` : ''
   const antes = ficha.version_anterior ? `, junto a su versión anterior #${ficha.version_anterior.id}` : ''
 
   return {
     result: corrida.stdout.trim(),
     content: [{ type: 'text' as const, text: conVideo(ficha)
       ? `Video mostrado a la persona: #${ficha.id} (${tramoDe(ficha.video)}). Portada, por si quieres revisarla: ${ficha.png}`
-      : `Mostrada a la persona: #${ficha.id} (${ficha.ancho}×${ficha.alto})${antes}.` }],
+      : `Mostrada a la persona: #${ficha.id} (${ficha.ancho}×${ficha.alto}${recorte})${antes}.${revisar}` }],
   }
 }
 
@@ -188,6 +202,25 @@ export const register: Register = on => {
             type: 'string',
             description: 'Id (#abc123…) de la versión anterior para mostrar antes/después; sin él se usa la última de la misma ruta',
           },
+          marcas: {
+            type: 'array',
+            description:
+              'Recuadros para señalar el cambio. Coordenadas en píxeles de la imagen original: mírala antes con Read y mide ahí el elemento (si Read dice que la redujo, corrige la escala). ' +
+              'La imagen se recorta sola alrededor de las marcas y el archivo no se modifica. Si algo ya no está, marca la barra o la fila donde estaba, no el elemento que quedó en su lugar.',
+            items: {
+              type: 'object',
+              properties: {
+                x: { type: 'number', description: 'Borde izquierdo del elemento' },
+                y: { type: 'number', description: 'Borde superior del elemento' },
+                ancho: { type: 'number' },
+                alto: { type: 'number' },
+                color: { type: 'string', enum: ['azul', 'verde', 'rojo'], description: 'rojo para el error, verde para el resultado, azul (por defecto) para señalar' },
+                texto: { type: 'string', description: 'Etiqueta de pocas palabras' },
+              },
+              required: ['x', 'y', 'ancho', 'alto'],
+            },
+          },
+          completa: { type: 'boolean', description: 'Con marcas, la imagen entera en vez de solo la zona señalada' },
         },
         required: ['ruta'],
       },
@@ -208,13 +241,14 @@ export const register: Register = on => {
           anterior: { type: 'string', description: 'Id (#abc123…) de la versión con la que comparar; sin él, la última captura de la misma URL' },
           elemento: { type: 'string', description: 'Selector CSS que debe aparecer antes de capturar (en Odoo con sesión, por defecto .o_action_manager)' },
           pagina_completa: { type: 'boolean', description: 'Toda la página con scroll, no solo la ventana' },
+          completa: { type: 'boolean', description: 'Con algo resaltado, la ventana entera en vez de solo esa zona' },
           pasos: {
             type: 'array',
             description:
               'Acciones antes de capturar, en orden, para llegar a un estado que ninguna URL abre (un diálogo, un error, un formulario). ' +
               'Cada una es un objeto: {"clic": css}, {"clic_texto": "Guardar"} (botón, pestaña o enlace visible por su texto), ' +
               '{"escribir": {"en": css, "texto": "..."}}, {"elegir": {"en": css de un select, "valor": "..."}}, {"tecla": "Enter"}, ' +
-              '{"esperar": css}, {"pausa": ms}, {"ir": url}, {"ocultar": css} (esconde lo que estorba, p. ej. el aviso .database_expiration_panel de Odoo), {"resaltar": css} o {"resaltar": {"en": css, "color": "azul|verde|rojo"}} (recuadro para señalar algo). Nada se guarda salvo que un paso lo haga; el navegador se cierra al terminar.',
+              '{"esperar": css}, {"pausa": ms}, {"ir": url}, {"ocultar": css} (esconde lo que estorba, p. ej. el aviso .database_expiration_panel de Odoo), {"resaltar": css} o {"resaltar": {"en": css, "color": "azul|verde|rojo", "texto": "etiqueta corta"}} (recuadro para señalar el cambio; va al final, y la captura se recorta a esa zona). Nada se guarda salvo que un paso lo haga; el navegador se cierra al terminar.',
             items: { type: 'object' },
           },
           esperar: { type: 'number', description: 'Pausa extra tras la carga, en milisegundos (por defecto 400)' },
@@ -303,11 +337,13 @@ export const register: Register = on => {
   })
 
   on('tool.run', { tool: 'mcp__vitrina__mostrar_imagen' }, async ($, e) => {
-    const pedido = e as unknown as { ruta?: string; titulo?: string; anterior?: string }
+    const pedido = e as unknown as { ruta?: string; titulo?: string; anterior?: string; marcas?: unknown[]; completa?: boolean }
     if (!pedido.ruta) return { deny: 'Falta `ruta`.' }
     const argumentos = ['preparar', pedido.ruta]
     if (pedido.titulo) argumentos.push('--titulo', pedido.titulo)
     if (pedido.anterior) argumentos.push('--anterior', pedido.anterior)
+    if (Array.isArray(pedido.marcas) && pedido.marcas.length > 0) argumentos.push('--marcas', JSON.stringify(pedido.marcas))
+    if (pedido.completa === true) argumentos.push('--completa')
 
     return correrVitrina($, argumentos)
   })
@@ -321,6 +357,7 @@ export const register: Register = on => {
       esperar?: number
       elemento?: string
       pagina_completa?: boolean
+      completa?: boolean
       pasos?: unknown[]
     }
     if (!pedido.destino) return { deny: 'Falta `destino`.' }
@@ -330,6 +367,7 @@ export const register: Register = on => {
     if (typeof pedido.esperar === 'number' && pedido.esperar >= 0) argumentos.push('--esperar', String(Math.round(pedido.esperar)))
     if (pedido.elemento) argumentos.push('--elemento', pedido.elemento)
     if (pedido.pagina_completa === true) argumentos.push('--pagina-completa')
+    if (pedido.completa === true) argumentos.push('--completa')
     if (Array.isArray(pedido.pasos) && pedido.pasos.length > 0) argumentos.push('--pasos', JSON.stringify(pedido.pasos))
 
     return correrVitrina($, argumentos)
@@ -433,19 +471,21 @@ export const register: Register = on => {
       )
     }
 
+    const filasMax = e.props.tool.endsWith(DIAGRAMA) ? FILAS_MAX : FILAS_IMAGEN
     const vista = (una: Entrada, columnas: number, rotulo: string) => {
-      const caja = cajaPara(una, columnas, celda)
+      const caja = cajaPara(una, columnas, celda, filasMax)
 
       return (
         <Box flexDirection="column" marginRight={2}>
-          <Text dimColor>{`${rotulo} #${una.id} · ${una.ancho}×${una.alto}`}</Text>
+          <Text dimColor>{`${rotulo} #${una.id} · ${una.ancho}×${una.alto}${una.completa ? ` de ${una.completa.join('×')}` : ''}`}</Text>
           <Image source={{ file: una.png, format: 'png' }} columns={caja.columns} rows={caja.rows} alt={`${rotulo}: ${una.titulo ?? nombreDe(una.origen)}`} />
         </Box>
       )
     }
 
-    // Antes y después lado a lado si caben; si no, uno debajo del otro.
-    const ladoALado = previa !== null && ancho >= 80
+    // Antes y después lado a lado si caben y se leen; si no, uno debajo del otro.
+    const esFranja = ficha.ancho / ficha.alto >= FRANJA
+    const ladoALado = previa !== null && ancho >= 80 && !esFranja
 
     return (
       <Box flexDirection="column">

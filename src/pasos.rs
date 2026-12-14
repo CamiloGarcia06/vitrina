@@ -5,6 +5,7 @@
 //! `[{"clic_texto": "Nuevo"}, {"escribir": {"en": "input#name", "texto": "Hola"}},
 //!   {"tecla": "Enter"}, {"esperar": ".o_dialog"}]`
 
+use crate::marcar::{Color, Zona};
 use headless_chrome::Tab;
 use serde::Deserialize;
 use std::time::{Duration, Instant};
@@ -37,37 +38,25 @@ pub enum Paso {
     Resaltar(Resalte),
 }
 
-/// `{"resaltar": "css"}` o `{"resaltar": {"en": "css", "color": "verde"}}`.
+/// `{"resaltar": "css"}` o `{"resaltar": {"en": "css", "color": "verde", "texto": "Nuevo"}}`.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum Resalte {
     Simple(String),
-    ConColor { en: String, color: Color },
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum Color {
-    Azul,
-    Verde,
-    Rojo,
+    Completo {
+        en: String,
+        #[serde(default)]
+        color: Color,
+        #[serde(default)]
+        texto: Option<String>,
+    },
 }
 
 impl Resalte {
-    fn partes(&self) -> (&str, Color) {
+    fn partes(&self) -> (&str, Color, Option<&str>) {
         match self {
-            Resalte::Simple(en) => (en, Color::Azul),
-            Resalte::ConColor { en, color } => (en, *color),
-        }
-    }
-}
-
-impl Color {
-    fn css(self) -> &'static str {
-        match self {
-            Color::Azul => "#3b82f6",
-            Color::Verde => "#22c55e",
-            Color::Rojo => "#ef4444",
+            Resalte::Simple(en) => (en, Color::Azul, None),
+            Resalte::Completo { en, color, texto } => (en, *color, texto.as_deref()),
         }
     }
 }
@@ -155,16 +144,16 @@ fn uno(tab: &Tab, paso: &Paso) -> Result<(), String> {
             tab.evaluate(&js, false).map_err(|e| e.to_string())?;
         }
         Paso::Resaltar(resalte) => {
-            let (en, color) = resalte.partes();
+            let (en, color, texto) = resalte.partes();
             esperar(tab, en)?;
-            resaltar(tab, en, color)?;
+            resaltar(tab, en, color, texto)?;
         }
     }
     Ok(())
 }
 
 /// Un recuadro fijo encima de la página: no cambia el diseño ni el elemento.
-fn resaltar(tab: &Tab, selector: &str, color: Color) -> Result<(), String> {
+fn resaltar(tab: &Tab, selector: &str, color: Color, texto: Option<&str>) -> Result<(), String> {
     let js = format!(
         "(() => {{ const el = [...document.querySelectorAll({sel})].find(e => e.getClientRects().length);
            if (!el) return false;
@@ -174,9 +163,27 @@ fn resaltar(tab: &Tab, selector: &str, color: Color) -> Result<(), String> {
            marca.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;
              left:${{r.left - m}}px;top:${{r.top - m}}px;width:${{r.width + 2 * m}}px;height:${{r.height + 2 * m}}px;
              border:4px solid {color};border-radius:6px`;
-           document.body.append(marca); return true; }})()",
+           marca.setAttribute('{RECUADRO}', '');
+           document.body.append(marca);
+           const texto = {texto};
+           if (texto) {{
+             const nota = document.createElement('div'), caja = marca.getBoundingClientRect();
+             nota.textContent = texto;
+             nota.setAttribute('{RECUADRO}', '');
+             nota.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;
+               left:0;top:0;max-width:100vw;padding:3px 8px;border-radius:4px;background:{fondo};color:#fff;
+               font:bold 15px/1.3 'Liberation Sans',Arial,sans-serif;white-space:nowrap`;
+             document.body.append(nota);
+             const n = nota.getBoundingClientRect();
+             nota.style.left = Math.max(0, Math.min(caja.left, innerWidth - n.width)) + 'px';
+             nota.style.top = (caja.top >= n.height + 2 ? caja.top - n.height - 2
+               : Math.min(caja.bottom + 2, alto - n.height)) + 'px';
+           }}
+           return true; }})()",
         sel = serde_json::to_string(selector).unwrap_or_default(),
-        color = color.css(),
+        color = color.borde(),
+        fondo = color.fondo(),
+        texto = serde_json::to_string(&texto.map(str::trim).unwrap_or_default()).unwrap_or_default(),
     );
     let visible = tab
         .evaluate(&js, false)
@@ -187,6 +194,32 @@ fn resaltar(tab: &Tab, selector: &str, color: Color) -> Result<(), String> {
         return Ok(());
     }
     Err("el elemento está en la página, pero no se ve".into())
+}
+
+const RECUADRO: &str = "data-vitrina-recuadro";
+
+/// La parte de la ventana que ocupan los recuadros y sus etiquetas, en píxeles
+/// de la captura.
+pub fn zona_resaltada(tab: &Tab, ancho_captura: u32) -> Option<Zona> {
+    let js = format!(
+        "(() => {{ const r = [...document.querySelectorAll('[{RECUADRO}]')].map(e => e.getBoundingClientRect());
+           if (!r.length) return '';
+           const x = Math.max(0, Math.min(...r.map(c => c.left))), y = Math.max(0, Math.min(...r.map(c => c.top)));
+           const dx = Math.min(innerWidth, Math.max(...r.map(c => c.right)));
+           const dy = Math.min(innerHeight, Math.max(...r.map(c => c.bottom)));
+           // Sin la etiqueta viewport, un móvil muestra la página reducida.
+           return [x, y, dx - x, dy - y].map(v => Math.round(v * {ancho_captura} / innerWidth)).join(' '); }})()"
+    );
+    let valor = tab.evaluate(&js, false).ok()?.value?;
+    let n: Vec<u32> = valor
+        .as_str()?
+        .split(' ')
+        .map_while(|v| v.parse().ok())
+        .collect();
+    match n[..] {
+        [x, y, ancho, alto] if ancho > 0 && alto > 0 => Some(Zona { x, y, ancho, alto }),
+        _ => None,
+    }
 }
 
 /// Un clic de verdad (ratón por CDP) si el elemento está a la vista y nada lo
@@ -279,15 +312,25 @@ mod tests {
                 {"elegir": {"en": "select", "valor": "es_AR"}},
                 {"tecla": "Enter"}, {"esperar": ".o_dialog"}, {"pausa": 300},
                 {"ocultar": ".database_expiration_panel"},
-                {"resaltar": ".a"}, {"resaltar": {"en": ".b", "color": "rojo"}}]"#,
+                {"resaltar": ".a"}, {"resaltar": {"en": ".b", "color": "rojo"}},
+                {"resaltar": {"en": ".c", "texto": "Nuevo"}}]"#,
         )
         .unwrap();
-        assert_eq!(pasos.len(), 11);
+        assert_eq!(pasos.len(), 12);
+        assert_eq!(
+            pasos[11],
+            Paso::Resaltar(Resalte::Completo {
+                en: ".c".into(),
+                color: Color::Azul,
+                texto: Some("Nuevo".into())
+            })
+        );
         assert_eq!(
             pasos[10],
-            Paso::Resaltar(Resalte::ConColor {
+            Paso::Resaltar(Resalte::Completo {
                 en: ".b".into(),
-                color: Color::Rojo
+                color: Color::Rojo,
+                texto: None
             })
         );
         assert_eq!(pasos[2], Paso::ClicTexto("Guardar".into()));

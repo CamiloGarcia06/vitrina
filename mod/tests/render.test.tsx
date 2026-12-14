@@ -37,6 +37,33 @@ test('con versión anterior dibuja antes y después', async ($, on) => {
   await ui.unmount()
 })
 
+test('una imagen recortada dice de qué tamaño era y no pasa de 24 filas', async ($, on) => {
+  on('state.get', () => ({ value: { value: { width: 10, height: 20 }, version: 1 } }))
+  const recortada = { ...IMAGEN, ancho: 900, alto: 340, base: 'bbbb', completa: [1920, 1150] }
+  const ui = await $.ui.mount(fila(JSON.stringify({ ...recortada, version_anterior: null })))
+
+  expect((await ui.find({ type: 'Text', text: /^Imagen/ }))?.text).toContain('900×340 de 1920×1150')
+  await ui.unmount()
+
+  const alta = await $.ui.mount(fila(JSON.stringify({ ...IMAGEN, ancho: 1920, alto: 1150, version_anterior: null })))
+  expect((await alta.find({ type: 'Image' }))?.props.rows).toBe(24)
+  await alta.unmount()
+})
+
+test('mostrar_imagen pasa las marcas al programa', async ($, on) => {
+  const comandos: string[][] = []
+  on('env.get', () => ({ value: '/home/p' }))
+  on('process.run', ($, e) => {
+    comandos.push([...e.argv])
+
+    return { value: { exitCode: 0, stdout: JSON.stringify({ ...IMAGEN, version_anterior: null }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const marcas = [{ x: 1, y: 2, ancho: 3, alto: 4, texto: 'Aquí' }]
+  await $.tool.run({ tool: 'mcp__vitrina__mostrar_imagen', ruta: '/tmp/a.png', marcas, completa: true } as never)
+
+  expect(comandos[0]).toEqual(['/home/p/.cargo/bin/vitrina', 'preparar', '/tmp/a.png', '--marcas', JSON.stringify(marcas), '--completa'])
+})
+
 test('los resultados de otras herramientas se dejan al motor', async ($, on) => {
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)

@@ -97,6 +97,8 @@ pub fn preparar(historial: &Historial, pedido: Pedido<'_>) -> Result<Preparado, 
         origen: origen.clone(),
         titulo: pedido.titulo,
         anterior: None,
+        base: None,
+        completa: None,
         creado: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
