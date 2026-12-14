@@ -4,6 +4,7 @@
 //! La salida es JSON en stdout; los errores, una línea en stderr y código 1.
 
 mod capturar;
+mod diagrama;
 mod historial;
 mod pasos;
 mod preparar;
@@ -11,6 +12,7 @@ mod sesion;
 
 use capturar::{Captura, Dispositivo, Resultado};
 use clap::{Args, Parser, Subcommand};
+use diagrama::Tema;
 use historial::Historial;
 use preparar::{ANCHO_MAX, Pedido};
 use sesion::Almacen;
@@ -48,6 +50,8 @@ enum Orden {
     },
     /// Captura una página con Chromium sin ventana y la prepara como `preparar`.
     Capturar(OpcionesCaptura),
+    /// Dibuja un diagrama Mermaid y lo prepara como `preparar`.
+    Diagrama(OpcionesDiagrama),
     /// Inicia sesión en un Odoo local sin navegador y la guarda para las capturas.
     Login {
         /// URL de Odoo (localhost:8069, http://odoo.torre).
@@ -91,6 +95,26 @@ struct OpcionesCaptura {
     pasos: Option<String>,
 }
 
+#[derive(Args)]
+struct OpcionesDiagrama {
+    /// Archivo .mmd, o Markdown con bloques ```mermaid.
+    #[arg(required_unless_present = "codigo", conflicts_with = "codigo")]
+    ruta: Option<PathBuf>,
+    /// El código Mermaid, en vez de un archivo.
+    #[arg(long)]
+    codigo: Option<String>,
+    /// Cuál de los diagramas del Markdown, si tiene varios (desde 1).
+    #[arg(long)]
+    bloque: Option<usize>,
+    #[arg(long, value_enum, default_value = "oscuro")]
+    tema: Tema,
+    /// Pie de la imagen; con --codigo, el mismo título enlaza con la versión anterior.
+    #[arg(long)]
+    titulo: Option<String>,
+    #[arg(long)]
+    anterior: Option<String>,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let Some(dir) = cli.dir.or_else(Historial::carpeta_por_defecto) else {
@@ -119,6 +143,7 @@ fn main() -> ExitCode {
                 .map_err(|e| e.to_string()),
             ),
             Orden::Capturar(opciones) => capturar_y_preparar(&historial, opciones),
+            Orden::Diagrama(opciones) => dibujar_y_preparar(&historial, opciones),
             Orden::Login {
                 url,
                 db,
@@ -246,6 +271,44 @@ fn capturar_y_preparar(historial: &Historial, o: OpcionesCaptura) -> Result<Stri
             Pedido {
                 origen: &png,
                 titulo,
+                anterior: o.anterior,
+                ancho_max: ANCHO_MAX,
+            },
+        )
+        .map_err(|e| e.to_string()),
+    )
+}
+
+fn dibujar_y_preparar(historial: &Historial, o: OpcionesDiagrama) -> Result<String, String> {
+    // La clave dice qué diagrama es "el mismo": el archivo y su bloque, o el título.
+    let (texto, clave, nombre) = match (&o.ruta, o.codigo) {
+        (Some(ruta), _) => {
+            let error = |e| format!("no pude leer {}: {e}", ruta.display());
+            let completa = ruta.canonicalize().map_err(error)?;
+            let texto = std::fs::read_to_string(&completa).map_err(error)?;
+            let nombre = completa
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let clave = format!("{}#{}", completa.display(), o.bloque.unwrap_or(1));
+            (texto, clave, nombre)
+        }
+        (None, Some(codigo)) => {
+            let clave = o.titulo.clone().unwrap_or_else(|| codigo.clone());
+            (codigo, clave, "Diagrama".to_string())
+        }
+        (None, None) => return Err("falta el archivo o --codigo".into()),
+    };
+    let codigo = diagrama::codigo_de(&texto, o.bloque)?;
+    let png = diagrama::ruta_de(historial.dir(), &clave);
+    diagrama::dibujar(&codigo, o.tema, &png).map_err(|e| e.to_string())?;
+
+    a_json(
+        preparar::preparar(
+            historial,
+            Pedido {
+                origen: &png,
+                titulo: o.titulo.or(Some(nombre)),
                 anterior: o.anterior,
                 ancho_max: ANCHO_MAX,
             },

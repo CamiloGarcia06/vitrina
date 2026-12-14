@@ -56,3 +56,11 @@ test('las capturas de pantalla se dibujan igual', async ($, on) => {
   expect(await ui.find({ type: 'Image' })).toBeTruthy()
   await ui.unmount()
 })
+
+test('los diagramas se dibujan igual', async ($, on) => {
+  on('state.get', () => ({ value: { value: { width: 10, height: 20 }, version: 1 } }))
+  const ui = await $.ui.mount(fila(JSON.stringify({ ...IMAGEN, version_anterior: null }), 'mcp__vitrina__mostrar_diagrama'))
+
+  expect(await ui.find({ type: 'Image' })).toBeTruthy()
+  await ui.unmount()
+})

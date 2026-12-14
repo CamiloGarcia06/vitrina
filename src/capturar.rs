@@ -55,6 +55,7 @@ pub enum Error {
     SinChromium,
     UrlInvalida(String),
     Fallo(String),
+    Diagrama(String),
     Io(std::io::Error),
 }
 
@@ -67,6 +68,7 @@ impl std::fmt::Display for Error {
             ),
             Error::UrlInvalida(u) => write!(f, "«{u}» no es una URL http(s) ni un archivo"),
             Error::Fallo(por) => write!(f, "Chromium no pudo capturar la página: {por}"),
+            Error::Diagrama(por) => write!(f, "no pude dibujar el diagrama: {por}"),
             Error::Io(e) => write!(f, "{e}"),
         }
     }
@@ -80,7 +82,7 @@ impl From<std::io::Error> for Error {
     }
 }
 
-const LIMITE: Duration = Duration::from_secs(60);
+pub const LIMITE: Duration = Duration::from_secs(60);
 /// Más alto que esto, una captura de página completa se corta.
 const ALTO_MAX: f64 = 12000.0;
 const UA_MOVIL: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
@@ -118,12 +120,12 @@ pub fn normalizar(destino: &str) -> Result<String, Error> {
     Err(Error::UrlInvalida(destino.to_string()))
 }
 
-/// La ruta fija de la captura de esta URL en este dispositivo.
-pub fn ruta_de(carpeta: &Path, url: &str, dispositivo: Dispositivo) -> PathBuf {
-    let legible: String = url
+/// Un nombre de archivo legible y único para una URL o un título.
+pub fn nombre_de(clave: &str) -> String {
+    let legible: String = clave
         .split("://")
         .last()
-        .unwrap_or(url)
+        .unwrap_or(clave)
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect::<String>()
@@ -131,11 +133,16 @@ pub fn ruta_de(carpeta: &Path, url: &str, dispositivo: Dispositivo) -> PathBuf {
         .chars()
         .take(60)
         .collect();
-    let hash = Sha256::digest(url.as_bytes());
+    let hash = Sha256::digest(clave.as_bytes());
     let corto: String = hash.iter().take(3).map(|b| format!("{b:02x}")).collect();
+    format!("{legible}-{corto}")
+}
+
+/// La ruta fija de la captura de esta URL en este dispositivo.
+pub fn ruta_de(carpeta: &Path, url: &str, dispositivo: Dispositivo) -> PathBuf {
     carpeta
         .join("capturas")
-        .join(format!("{legible}-{corto}-{}.png", dispositivo.nombre()))
+        .join(format!("{}-{}.png", nombre_de(url), dispositivo.nombre()))
 }
 
 /// Cómo terminó la captura.
@@ -146,22 +153,13 @@ pub enum Resultado {
     PideLogin,
 }
 
-fn fallo(e: impl std::fmt::Display) -> Error {
+pub fn fallo(e: impl std::fmt::Display) -> Error {
     Error::Fallo(e.to_string())
 }
 
-/// Captura la página en `destino` (PNG) controlando Chromium por CDP: pone la
-/// cookie de sesión si la hay, espera a que la página termine y a `elemento`
-/// si se pidió, y captura la ventana o la página entera.
-pub fn capturar(captura: &Captura<'_>, destino: &Path) -> Result<Resultado, Error> {
+/// Abre un Chromium sin ventana con `perfil` como carpeta propia.
+pub fn abrir(perfil: &Path, ventana: (u32, u32)) -> Result<Browser, Error> {
     let chromium = chromium().ok_or(Error::SinChromium)?;
-    if let Some(padre) = destino.parent() {
-        std::fs::create_dir_all(padre)?;
-    }
-    let perfil = tempfile::tempdir()?;
-    let (ancho, alto, escala) = captura.dispositivo.ventana();
-    let movil = captura.dispositivo == Dispositivo::Movil;
-
     let args: Vec<&OsStr> = [
         "--hide-scrollbars",
         "--disable-extensions",
@@ -173,16 +171,56 @@ pub fn capturar(captura: &Captura<'_>, destino: &Path) -> Result<Resultado, Erro
     .into_iter()
     .map(OsStr::new)
     .collect();
-    let navegador = Browser::new(LaunchOptions {
+    Browser::new(LaunchOptions {
         headless: true,
         path: Some(chromium),
-        user_data_dir: Some(perfil.path().to_path_buf()),
-        window_size: Some((ancho, alto)),
+        user_data_dir: Some(perfil.to_path_buf()),
+        window_size: Some(ventana),
         idle_browser_timeout: LIMITE,
         args,
         ..LaunchOptions::default()
     })
-    .map_err(fallo)?;
+    .map_err(fallo)
+}
+
+/// Guarda en `destino` (PNG) un recorte de la página, aunque no quepa en la ventana.
+pub fn guardar_recorte(
+    tab: &headless_chrome::Tab,
+    recorte: Page::Viewport,
+    destino: &Path,
+) -> Result<(), Error> {
+    let captura = tab
+        .call_method(Page::CaptureScreenshot {
+            format: Some(Page::CaptureScreenshotFormatOption::Png),
+            quality: None,
+            clip: Some(recorte),
+            from_surface: Some(true),
+            capture_beyond_viewport: Some(true),
+            optimize_for_speed: None,
+        })
+        .map_err(fallo)?;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(captura.data)
+        .map_err(fallo)?;
+    if let Some(padre) = destino.parent() {
+        std::fs::create_dir_all(padre)?;
+    }
+    std::fs::write(destino, png)?;
+    Ok(())
+}
+
+/// Captura la página en `destino` (PNG) controlando Chromium por CDP: pone la
+/// cookie de sesión si la hay, espera a que la página termine y a `elemento`
+/// si se pidió, y captura la ventana o la página entera.
+pub fn capturar(captura: &Captura<'_>, destino: &Path) -> Result<Resultado, Error> {
+    if let Some(padre) = destino.parent() {
+        std::fs::create_dir_all(padre)?;
+    }
+    let perfil = tempfile::tempdir()?;
+    let (ancho, alto, escala) = captura.dispositivo.ventana();
+    let movil = captura.dispositivo == Dispositivo::Movil;
+
+    let navegador = abrir(perfil.path(), (ancho, alto))?;
     let tab = navegador.new_tab().map_err(fallo)?;
     tab.set_default_timeout(LIMITE);
 
@@ -249,36 +287,25 @@ pub fn capturar(captura: &Captura<'_>, destino: &Path) -> Result<Resultado, Erro
     pasos::ejecutar(&tab, captura.pasos, esperar_quieta).map_err(Error::Fallo)?;
     std::thread::sleep(Duration::from_millis(u64::from(captura.espera_ms)));
 
-    let png = if captura.pagina_completa {
+    if captura.pagina_completa {
         let metricas = tab
             .call_method(Page::GetLayoutMetrics(None))
             .map_err(fallo)?;
         let contenido = metricas.css_content_size;
-        tab.call_method(Page::CaptureScreenshot {
-            format: Some(Page::CaptureScreenshotFormatOption::Png),
-            quality: None,
-            clip: Some(Page::Viewport {
-                x: 0.0,
-                y: 0.0,
-                width: contenido.width.max(f64::from(ancho)),
-                height: contenido.height.clamp(1.0, ALTO_MAX),
-                scale: 1.0,
-            }),
-            from_surface: Some(true),
-            capture_beyond_viewport: Some(true),
-            optimize_for_speed: None,
-        })
-        .map_err(fallo)
-        .and_then(|r| {
-            base64::engine::general_purpose::STANDARD
-                .decode(r.data)
-                .map_err(fallo)
-        })?
+        let recorte = Page::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: contenido.width.max(f64::from(ancho)),
+            height: contenido.height.clamp(1.0, ALTO_MAX),
+            scale: 1.0,
+        };
+        guardar_recorte(&tab, recorte, destino)?;
     } else {
-        tab.capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
-            .map_err(fallo)?
-    };
-    std::fs::write(destino, png)?;
+        let png = tab
+            .capture_screenshot(Page::CaptureScreenshotFormatOption::Png, None, None, true)
+            .map_err(fallo)?;
+        std::fs::write(destino, png)?;
+    }
     Ok(Resultado::Hecha)
 }
 

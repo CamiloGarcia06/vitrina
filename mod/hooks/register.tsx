@@ -10,7 +10,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 const MOSTRAR = 'mostrar_imagen'
 const CAPTURAR = 'capturar_pantalla'
-const ES_NUESTRA = /__(mostrar_imagen|capturar_pantalla)$/
+const DIAGRAMA = 'mostrar_diagrama'
+const ES_NUESTRA = /__(mostrar_imagen|capturar_pantalla|mostrar_diagrama)$/
 
 // Lo que imprime `vitrina preparar` (ver src/historial.rs, `Entrada`).
 type Entrada = {
@@ -33,6 +34,7 @@ const PISTA =
   'vitrina: este terminal muestra imágenes dentro del chat. Para enseñar una página web (localhost, *.torre, un HTML) usa capturar_pantalla: ' +
   'captura con un Chromium sin ventana y la muestra en un paso, sin abrir ni tocar el navegador de la persona; no uses el navegador para esto. ' +
   'Para una imagen que ya existe en disco usa mostrar_imagen. ' +
+  'Para explicar un flujo, una arquitectura o una secuencia con un diagrama usa mostrar_diagrama (Mermaid): un bloque ```mermaid escrito en la respuesta no se dibuja en la terminal. ' +
   'Odoo local (todos los proyectos usan localhost:8069): capturar_pantalla entra sola con admin/admin, detecta la base del proyecto que esté arriba y renueva la sesión si caduca o cambias de proyecto. ' +
   'Para llegar a algo que aparece tras una acción (un aviso, un diálogo) usa `pasos` en capturar_pantalla (clic_texto, escribir, esperar...). ' +
   'Solo si las credenciales no son admin/admin llama antes a iniciar_sesion_odoo. No escribas scripts de Playwright ni uses el navegador para esto. ' +
@@ -136,6 +138,26 @@ export const register: Register = on => {
       isDeferred: false,
     })
     await $.tool.register({
+      name: DIAGRAMA,
+      title: 'Mostrar diagrama',
+      description:
+        'Dibuja un diagrama Mermaid (flowchart, sequenceDiagram, stateDiagram-v2, erDiagram, gantt...) y se lo muestra a la persona dentro del chat. ' +
+        'Pasa `codigo`, o `ruta` a un .mmd o a un Markdown con bloques ```mermaid. Funciona sin internet. Si el código tiene un error, la respuesta dice cuál. ' +
+        'Para que se lea bien en la terminal: pocos nodos, textos cortos y mejor horizontal (LR) que vertical.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          codigo: { type: 'string', description: 'Código Mermaid, sin las comillas ```' },
+          ruta: { type: 'string', description: 'Ruta absoluta de un .mmd o un Markdown, en vez de `codigo`' },
+          bloque: { type: 'number', description: 'Cuál de los diagramas del Markdown, si tiene varios (desde 1)' },
+          titulo: { type: 'string', description: 'Pie corto. Con `codigo`, repetir el mismo título muestra antes y después' },
+          tema: { type: 'string', enum: ['oscuro', 'claro'], description: 'oscuro por defecto' },
+          anterior: { type: 'string', description: 'Id (#abc123…) de la versión con la que comparar' },
+        },
+      },
+      isDeferred: false,
+    })
+    await $.tool.register({
       name: 'iniciar_sesion_odoo',
       title: 'Iniciar sesión en Odoo',
       description:
@@ -203,6 +225,26 @@ export const register: Register = on => {
     if (pedido.elemento) argumentos.push('--elemento', pedido.elemento)
     if (pedido.pagina_completa === true) argumentos.push('--pagina-completa')
     if (Array.isArray(pedido.pasos) && pedido.pasos.length > 0) argumentos.push('--pasos', JSON.stringify(pedido.pasos))
+
+    return correrVitrina($, argumentos)
+  })
+
+  on('tool.run', { tool: 'mcp__vitrina__mostrar_diagrama' }, async ($, e) => {
+    const pedido = e as unknown as {
+      codigo?: string
+      ruta?: string
+      bloque?: number
+      titulo?: string
+      tema?: string
+      anterior?: string
+    }
+    if (!pedido.codigo === !pedido.ruta) return { deny: 'Pasa `codigo` o `ruta`, uno de los dos.' }
+    // Con «=» para que un código que empiece por «-» (un front matter) no parezca otra opción.
+    const argumentos = ['diagrama', ...(pedido.ruta ? [pedido.ruta] : [`--codigo=${pedido.codigo}`])]
+    if (typeof pedido.bloque === 'number') argumentos.push('--bloque', String(Math.round(pedido.bloque)))
+    if (pedido.titulo) argumentos.push(`--titulo=${pedido.titulo}`)
+    if (pedido.tema === 'claro') argumentos.push('--tema', 'claro')
+    if (pedido.anterior) argumentos.push('--anterior', pedido.anterior)
 
     return correrVitrina($, argumentos)
   })

@@ -1,11 +1,12 @@
 # vitrina
 
-**Imágenes y capturas de pantalla dentro del chat de Claude Code.**
+**Imágenes, capturas de pantalla y diagramas dentro del chat de Claude Code.**
 
 Cuando Claude cambia una interfaz, lo normal es que te pida abrir el navegador para revisarla. Con vitrina, Claude captura la página y te la muestra en la misma conversación, con el antes y el después.
 
 - **Muestra imágenes del disco:** PNG, JPG, WebP, GIF (sin animación) y BMP.
 - **Captura páginas web:** una URL, `localhost` o un archivo HTML, en tamaño de escritorio o móvil. Usa un Chromium sin ventana y no toca tu navegador.
+- **Dibuja diagramas Mermaid:** flujos, secuencias, estados y los demás tipos, sin conexión a internet.
 - **Compara versiones:** si capturas otra vez la misma página, ves el antes y el después.
 - **Llega a lo que no tiene URL:** hace clics, escribe y espera antes de capturar, por ejemplo para mostrar un diálogo de error.
 - **Entra en Odoo local:** inicia sesión en tu entorno de desarrollo antes de capturar.
@@ -21,7 +22,7 @@ La imagen la ves tú, no el modelo: Claude solo recibe una línea de texto con e
 | [kitty](https://sw.kovidgoyal.net/kitty/) o [Ghostty](https://ghostty.org/) | Dibujar las imágenes en la terminal |
 | Claude Code 2.1.286 o posterior | Cargar el mod |
 | [Rust](https://rustup.rs/) 1.88 o posterior | Compilar el programa |
-| Chromium o Google Chrome | Capturar páginas (no hace falta para mostrar imágenes del disco) |
+| Chromium o Google Chrome | Capturar páginas y dibujar diagramas (no hace falta para mostrar imágenes del disco) |
 
 Está probado en Linux con kitty.
 
@@ -71,6 +72,10 @@ Pídeselo a Claude con tus palabras:
 
 > Arregla el margen del encabezado y muéstrame el antes y el después
 
+> Explícame con un diagrama cómo funciona el inicio de sesión
+
+> Muéstrame el segundo diagrama de `docs/plan.md`
+
 > Abre el formulario, guarda sin llenar nada y muéstrame el error
 
 En kitty y Ghostty, vitrina también le indica a Claude que te muestre el resultado después de un trabajo visual, sin que se lo pidas.
@@ -81,6 +86,7 @@ En kitty y Ghostty, vitrina también le indica a Claude que te muestre el result
 |---|---|
 | `mostrar_imagen` | Muestra una imagen del disco |
 | `capturar_pantalla` | Captura una página y la muestra |
+| `mostrar_diagrama` | Dibuja un diagrama Mermaid y lo muestra |
 | `iniciar_sesion_odoo` | Guarda la sesión de un Odoo de desarrollo |
 
 ### Desde la terminal
@@ -91,6 +97,9 @@ El programa también funciona sin Claude. No dibuja nada: guarda la imagen e imp
 vitrina preparar foto.webp --titulo "Logo nuevo"
 vitrina capturar localhost:3000 --dispositivo movil
 vitrina capturar https://example.com --pagina-completa
+vitrina diagrama flujo.mmd
+vitrina diagrama docs/plan.md --bloque 2 --tema claro
+vitrina diagrama --codigo 'flowchart LR; A --> B' --titulo "Flujo"
 vitrina historial -n 5
 ```
 
@@ -153,8 +162,8 @@ flowchart LR
 ```
 
 1. Claude llama a una de las herramientas que registra el mod.
-2. El mod ejecuta el programa `vitrina`. Si hay que capturar, este abre un Chromium con un perfil temporal, espera a que la página cargue, ejecuta los pasos y toma la captura.
-3. El programa convierte la imagen a PNG, la reduce si pasa de 2400 px de ancho, la guarda en el historial y busca la versión anterior de la misma página o archivo.
+2. El mod ejecuta el programa `vitrina`. Para capturar o dibujar un diagrama, este abre un Chromium con un perfil temporal. En una captura, espera a que la página cargue, ejecuta los pasos y toma la imagen. Los diagramas los dibuja Mermaid, que va incluido en el programa.
+3. El programa convierte la imagen a PNG, la reduce si pasa de 2400 px de ancho, la guarda en el historial y busca la versión anterior de la misma página, archivo o diagrama. Un diagrama escrito en el chat se reconoce por su título.
 4. El mod dibuja el resultado en el chat con el protocolo gráfico de kitty. Si hay una versión anterior, muestra las dos: lado a lado si caben, o una debajo de la otra.
 
 El mod solo dibuja; el trabajo con archivos, el navegador y las sesiones está en Rust.
@@ -167,6 +176,7 @@ Todo queda en tu equipo, en `~/.local/state/vitrina/`:
 |---|---|
 | `*.png` | Las imágenes mostradas |
 | `capturas/` | La última captura de cada página y dispositivo |
+| `diagramas/` | La última versión de cada diagrama |
 | `historial.jsonl` | El registro de imágenes |
 | `sesiones.json` | Las sesiones de Odoo |
 
@@ -207,8 +217,9 @@ claude plugin test mod    # pruebas del dibujo
 
 | Carpeta | Contenido |
 |---|---|
-| `src/` | El programa en Rust: capturas, pasos, sesiones e historial |
+| `src/` | El programa en Rust: capturas, diagramas, pasos, sesiones e historial |
 | `mod/` | El mod de Claude Code en TSX |
+| `assets/mermaid/` | [Mermaid](https://mermaid.js.org/) 12.4.1, sin cambios |
 
 Después de cambiar algo en `src/`, repite `cargo install --path .` para que el mod use la versión nueva.
 
@@ -218,4 +229,4 @@ La idea viene de [claude-show-your-work](https://github.com/iamumeransari/claude
 
 ## Licencia
 
-[MIT](LICENSE)
+[MIT](LICENSE). Mermaid se distribuye con su propia [licencia MIT](assets/mermaid/LICENSE).
