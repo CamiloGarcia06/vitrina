@@ -1,10 +1,10 @@
-// /revision: lo que cambió en la rama, en un panel a pantalla completa.
+// /revision: lo que cambió en la rama, en un panel al lado del chat.
 //
 // `vitrina revision` (src/revision.rs) junta el diff y la spec de nybo; aquí se
 // dibujan dos pantallas: la lista y el diff de un archivo. Solo lee.
 //
-// Las teclas son atajos de botones porque un panel a pantalla completa no
-// recibe `ui.key`. Esc lo cierra el motor desde cualquiera de las dos.
+// Las teclas son atajos de botones: valen mientras el panel tiene el foco. Esc
+// lo cierra el motor desde cualquiera de las dos.
 
 import type { EngineInterface, Register } from 'claude-code'
 
@@ -102,7 +102,9 @@ export function registrarRevision(on: Parameters<Register>[0]) {
     // Si no hay nada más que ver, los grupos plegados se abren solos.
     desplegados = new Set(nueva.archivos.some(a => grupoDe(a) === 'rama') ? ['rama'] : ['rama', 'nybo', 'sueltos'])
     $.ui.invalidate('ui.render')
-    await $.ui.open({ id: PANEL, title: 'Revisión', placement: 'full', focus: true, closeOnEscape: true })
+    // Todo el ancho que da el motor a un panel lateral: un diff lo necesita.
+    const columns = Math.max(24, Math.floor(e.presentation.columns * 0.45))
+    await $.ui.open({ id: PANEL, title: 'Revisión', focus: true, closeOnEscape: true, columns })
 
     return {}
   })
@@ -189,7 +191,8 @@ export function registrarRevision(on: Parameters<Register>[0]) {
     return (
       <Box flexDirection="column">
         <Text bold>{spec?.titulo || repo}</Text>
-        <Text dimColor>{`${repo} · ${rama ?? 'sin rama'} ← ${base}`}</Text>
+        <Text dimColor>{acortar(rama ?? 'sin rama', ancho)}</Text>
+        <Text dimColor>{`${repo} · contra ${base}`}</Text>
         {datos.length > 0 && <Text dimColor>{datos.join(' · ')}</Text>}
         <Box overflowY="scroll" flexDirection="column" paddingRight={3} marginTop={1}>
           {spec !== null && spec.requisitos.length > 0 && (
@@ -246,7 +249,7 @@ export function registrarRevision(on: Parameters<Register>[0]) {
             )
           })}
         </Box>
-        <Text dimColor>↑↓ mover · re pág / av pág desplazar · enter ver el diff · esc cerrar</Text>
+        <Text dimColor>↑↓ mover · enter ver el diff · esc cerrar</Text>
       </Box>
     )
   })

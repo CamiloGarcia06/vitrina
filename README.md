@@ -179,7 +179,7 @@ El archivo original no se modifica. Si quieres ver la imagen entera, pídela com
 
 ## Revisar los cambios de una rama
 
-`/revision` abre un panel a pantalla completa con lo que cambió frente a la rama base, también lo que aún no tiene commit. Si estás en otra carpeta, pásale la del repositorio: `/revision ~/proyectos/saludos`.
+`/revision` abre un panel al lado del chat con lo que cambió frente a la rama base, también lo que aún no tiene commit. Si estás en otra carpeta, pásale la del repositorio: `/revision ~/proyectos/saludos`.
 
 Si el repositorio usa nybo, muestra también los requisitos de la spec de esa rama y qué pruebas están hechas. Los archivos de `.nybo/` y los que git no sigue van en grupos plegados.
 
@@ -191,6 +191,8 @@ Si el repositorio usa nybo, muestra también los requisitos de la spec de esa ra
 | `v` | Volver a la lista |
 | `y` `s` | Mostrar u ocultar los archivos de nybo y los que git no sigue |
 | `Esc` | Cerrar |
+
+Las teclas valen mientras el panel tiene el foco. Para volver a él desde el chat, haz clic en el panel o pulsa `Ctrl+X` y luego `Tab`. En una ventana de menos de 110 columnas se abre encima del cuadro de texto.
 
 El panel solo lee: no cambia nada en el repositorio.
 

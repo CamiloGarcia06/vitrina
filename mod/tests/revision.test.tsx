@@ -28,7 +28,7 @@ const PANEL = {
   component: 'Pane',
   requestId: 'revision',
   surface: 'terminal',
-  props: { title: 'Revisión', isFocused: true, bodyColumns: 100, placement: 'full', scroll: { offset: 0, bodyRows: 30, contentRows: 30 }, view: {} },
+  props: { title: 'Revisión', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 30, contentRows: 30 }, view: {} },
 } as const
 
 type Prueba = Parameters<TestBody>
@@ -48,7 +48,7 @@ async function correr($: Prueba[0], on: Prueba[1], salida: unknown, args = '') {
 
     return { value: { isPlaced: true } } as never
   })
-  const { text } = await $.command.run({ command: 'revision', args } as never)
+  const { text } = await $.command.run({ command: 'revision', args, presentation: { isFullscreen: true, columns: 200 } } as never)
 
   return { ...pedido, text }
 }
@@ -56,7 +56,7 @@ async function correr($: Prueba[0], on: Prueba[1], salida: unknown, args = '') {
 test('la lista muestra requisitos y archivos, con nybo y lo suelto plegado', async ($, on) => {
   const { comandos, paneles } = await correr($, on, REVISION, '~/saludos')
   expect(comandos[0]).toEqual(['/home/p/.cargo/bin/vitrina', 'revision', '--', '/home/p/saludos'])
-  expect(paneles[0]).toMatchObject({ id: 'revision', placement: 'full', closeOnEscape: true })
+  expect(paneles[0]).toMatchObject({ id: 'revision', focus: true, closeOnEscape: true, columns: 90 })
 
   const ui = await $.ui.mount(PANEL)
   expect(await ui.find({ type: 'Text', text: /estado verified · ciclo 2 · 1 de 2 pruebas/ })).toBeTruthy()
