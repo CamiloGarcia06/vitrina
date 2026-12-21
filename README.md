@@ -177,6 +177,23 @@ El mod incluye la skill `evidencia-visual`, que Claude usa cuando pides las capt
 
 El archivo original no se modifica. Si quieres ver la imagen entera, pídela completa. Una captura con `--pagina-completa` no se recorta.
 
+## Revisar los cambios de una rama
+
+`/revision` abre un panel a pantalla completa con lo que cambió frente a la rama base, también lo que aún no tiene commit. Si estás en otra carpeta, pásale la del repositorio: `/revision ~/proyectos/saludos`.
+
+Si el repositorio usa nybo, muestra también los requisitos de la spec de esa rama y qué pruebas están hechas. Los archivos de `.nybo/` y los que git no sigue van en grupos plegados.
+
+| Tecla | Qué hace |
+|---|---|
+| `↑` `↓` | Mover la selección; en un diff, desplazar |
+| `Enter` | Ver el diff del archivo |
+| `n` `p` | Archivo siguiente o anterior |
+| `v` | Volver a la lista |
+| `y` `s` | Mostrar u ocultar los archivos de nybo y los que git no sigue |
+| `Esc` | Cerrar |
+
+El panel solo lee: no cambia nada en el repositorio.
+
 ## Videos de demostración
 
 Pídele a Claude un video de un ticket, de una funcionalidad o de un arreglo. El mod incluye la skill `video-demo`, que le explica cómo hacerlo: lee el cambio, escribe un guion corto, lo graba, revisa las escenas y te muestra el video. Si es un Odoo en Docker, graba sobre una copia.

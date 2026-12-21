@@ -7,6 +7,7 @@
 // llega al modelo: no gasta tokens.
 
 import type { EngineInterface, Register, Timer } from 'claude-code'
+import { COMANDO_REVISION, registrarRevision } from './revision'
 
 const MOSTRAR = 'mostrar_imagen'
 const CAPTURAR = 'capturar_pantalla'
@@ -185,8 +186,10 @@ async function correrVitrina($: EngineInterface, argumentos: string[]) {
 
 export const register: Register = on => {
   let pistaEnviada = false
+  registrarRevision(on)
 
   on('session.start', async ($, e, next) => {
+    await $.command.register(COMANDO_REVISION)
     await $.tool.register({
       name: MOSTRAR,
       title: 'Mostrar imagen',
