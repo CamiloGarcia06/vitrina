@@ -12,6 +12,7 @@ mod marcar;
 mod pasos;
 mod preparar;
 mod puente;
+mod revision;
 mod sesion;
 mod video;
 
@@ -107,6 +108,12 @@ enum Orden {
         /// Para en esta escena sin armar el video, para seguir luego con --desde.
         #[arg(long)]
         hasta: Option<usize>,
+    },
+    /// Lo que cambió en la rama, con su spec de nybo si la tiene, para el panel /revision.
+    Revision {
+        /// Una carpeta del repositorio.
+        #[arg(default_value = ".")]
+        carpeta: PathBuf,
     },
     /// Abre Claude Code con imágenes dentro de herdr; en otra terminal, tal cual.
     #[command(disable_help_flag = true)]
@@ -295,6 +302,7 @@ fn main() -> ExitCode {
                 hasta,
                 &Navegador(&historial),
             )),
+            Orden::Revision { carpeta } => a_json(revision::revisar(&carpeta)),
             Orden::Claude { .. } => unreachable!("se atiende antes"),
             Orden::Historial { cuantas } => historial
                 .entradas()
